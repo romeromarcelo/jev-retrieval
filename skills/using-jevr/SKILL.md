@@ -78,15 +78,16 @@ the Read tool** (`offset=start`, `limit=end-start+1`).
 
 ### Two result lanes
 
-Code files keep score ≥ 0.90; text documents keep ≥ 0.60 (prose scores run
-lower for equally relevant content). Document results always print **after**
-code results, each lane ranked and capped at `--top-k` independently. Seeing
-0.9x code lines followed by 0.6x document lines is the document lane's own
-threshold at work, **not** broken filtering — whenever documents print, one
-stderr line spells out the split:
+A code file scoring ≥ 0.90 is a match, and code files down to 0.87 print
+with it; text documents keep ≥ 0.60 (prose scores run lower for equally
+relevant content). Document results always print **after** code results,
+each lane ranked and capped at `--top-k` independently. Seeing 0.9x and
+0.87–0.89 code lines followed by 0.6x document lines is each lane's own
+threshold at work, **not** broken filtering — whenever documents print, one stderr line
+spells out the split:
 
 ```
-jevr: 7 code result(s) kept at score >= 0.90, then 3 document result(s) kept at score >= 0.60
+jevr: 7 code result(s) kept at score >= 0.87, then 3 document result(s) kept at score >= 0.60
 ```
 
 ## Key flags
@@ -96,7 +97,7 @@ jevr: 7 code result(s) kept at score >= 0.90, then 3 document result(s) kept at 
 | `--snippets` | off | Inline best-window preview per file |
 | `--json` | off | Machine-readable verdicts |
 | `--top-k <N>` | 10 | Max files printed, per lane |
-| `--threshold <F>` | 0.90 code / 0.60 docs | Minimum score to keep; one explicit value sets both lanes — lower it to probe weak signals |
+| `--threshold <F>` | 0.90 code, then down to 0.87 / 0.60 docs | Minimum score to keep; one explicit value sets every gate — lower it to probe weak signals |
 | `--no-cache` | off | Bypass the response cache (every request billed) |
 
 ## Pitfalls

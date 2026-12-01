@@ -8,7 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
-Evidence for every entry: docs/BENCHMARKS.md §14.
+Better results for fewer requests: a pasted bug report now costs a quarter
+to two fifths of what it did, the right file comes first more often, and
+full-corpus document retrieval improves on every benchmark. Evidence for
+every entry: docs/BENCHMARKS.md §14 and §15.
+
+| Benchmark | 0.2.2 | This release |
+|---|---|---|
+| SWE-bench Lite, Recall@1 / any-gold@10 / MRR (means of draws) | 0.728 / 0.898 / 0.808 | 0.780 / 0.900 / 0.836 |
+| SWE-bench Lite, requests and bill per instance | 691, $0.168 | 148, $0.040 |
+| Held-out localization (265 tasks, one draw), Recall@1 / any-gold@10 | 0.679 / 0.849 | 0.740 / 0.875 |
+| BEIR SciFact, nDCG@10 | 0.778 | 0.802 |
+| BEIR NFCorpus, nDCG@10 | 0.363 | 0.395 |
+| NanoRTEB Retrieval, mean nDCG@10 (defaults / `candidate_cap: 100`) | 60.5 / 67.8 | 61.9 / 69.0 |
+| NanoRTEB Reranking, mean nDCG@10 | 79.0 | 79.0 (identical rankings) |
 
 ### Changed
 
@@ -25,9 +38,18 @@ Evidence for every entry: docs/BENCHMARKS.md §14.
   verification already has and each file's Stage 1 rank (`code_rank_prior`).
   In `--json`, `rank_probability` is now always `null` for code files.
   Documents keep their listwise rerank.
-- SWE-bench Lite, means of draws: Recall@1 0.728 → 0.768 and MRR
-  0.808 → 0.815 for 148 requests per instance instead of 691, with
-  any-gold@10 down from 0.898 to 0.864 (see Removed).
+- A code match brings along the code files just under the gate
+  (`code_floor`, 0.87). A code file scoring at least 0.90 still decides
+  whether there is a match (exit 0); code files scoring 0.87 to 0.90 now
+  print with it, because the right file often scores just under the gate
+  beside a wrong one above it. A query with no code file at 0.90 prints up
+  to three flagged guesses, as before (exit 1 unless a document matches).
+  As means of five draws over code results, any-gold@10 rises from 0.864 to
+  0.900 on SWE-bench Lite and from 0.851 to 0.874 on 265 held-out tasks,
+  with no task losing a gold file; a fifth to a quarter more code files
+  print. The stderr line printed when documents appear now reads `kept at
+  score >= 0.87`. `--threshold` sets all three gates, so an explicit value,
+  even 0.90, is a plain gate without the band below it.
 - `--candidates` reads its file most likely first: a file's position is its
   Stage 1 rank, and a path listed twice is verified once.
 - **Breaking (library API):** `bm25::Bm25Index::build` and
@@ -49,9 +71,13 @@ Evidence for every entry: docs/BENCHMARKS.md §14.
 ### Added
 
 - Config keys `bm25_k3`, `title_boost`, `window_weight`,
-  `doc_feedback_weight` and `code_rank_prior`; `config::Config::ranker`,
-  `candidates::in_given_order`, `rerank::order_code` and
+  `doc_feedback_weight`, `code_rank_prior` and `code_floor`;
+  `config::Config::ranker`, `candidates::in_given_order`,
+  `rerank::order_code`, `verify::keep_gate` and
   `verify::FileVerdict::file_score`.
+- Replay bundles of this release's SWE-bench Lite, BEIR and NanoRTEB runs,
+  attached to it with their SHA-256 checksums (benchmarks/README.md,
+  docs/BENCHMARKS.md §11). The v0.2.2 bundles replay only that release.
 
 ## [0.2.2] - 2026-10-12
 

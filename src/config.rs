@@ -18,18 +18,28 @@ use std::path::Path;
 pub struct Config {
     /// Pinned, not jev-latest: threshold calibration is version-specific.
     pub model: String,
-    /// Keep files with score ≥ threshold. The pipeline takes the max over
-    /// every window of a file plus a whole-file Noul, which inflates scores
-    /// relative to a single whole-file judgment; the measured operating
-    /// plateau is 0.85–0.92 with the optimum at 0.90 (docs/BENCHMARKS.md).
+    /// A code file with score ≥ threshold is a match. The pipeline takes the
+    /// max over every window of a file plus a whole-file Noul, which inflates
+    /// scores relative to a single whole-file judgment; the measured
+    /// operating plateau is 0.85–0.92 with the optimum at 0.90
+    /// (docs/BENCHMARKS.md).
     pub threshold: f64,
+    /// Once a code file reaches `threshold`, code files down to this score
+    /// print with it; with none at `threshold` the lane falls back to its
+    /// best guesses unchanged. The right file often scores just under the
+    /// gate beside a wrong one above it: over five draws 0.87 raises
+    /// any-gold@10 from 0.864 to 0.900 on SWE-bench Lite and from 0.851 to
+    /// 0.874 on 265 held-out tasks without losing a task, where a plain 0.87
+    /// gate trades away the guesses of queries nothing answers confidently
+    /// (docs/BENCHMARKS.md §15). A value above `threshold` is a plain gate.
+    pub code_floor: f64,
     /// Keep documents (FileKind::Doc) with score ≥ doc_threshold. The 0.90 code
     /// threshold over-rejects prose: on BEIR SciFact/NFCorpus (623 queries) it
     /// left 45–65% of queries with an empty kept set. Counting the empty-lane
     /// fallback, macro-F1 is flat from 0.35 to 0.65 on both datasets and 0.60
     /// sits within 0.02 of its peak (docs/BENCHMARKS.md). 0.60 keeps "more likely
     /// relevant than not" semantics above the Noul 0.5 coin-flip floor. An
-    /// explicit --threshold overrides both thresholds.
+    /// explicit --threshold overrides both thresholds and `code_floor`.
     pub doc_threshold: f64,
     /// Code-lane ordering: code files sort by best-window answer + whole-file
     /// answer − code_rank_prior × ln(1 + Stage 1 rank), with no rerank
@@ -106,6 +116,7 @@ impl Default for Config {
         Self {
             model: "jev-1.13.0".into(),
             threshold: 0.90,
+            code_floor: 0.87,
             doc_threshold: 0.60,
             code_rank_prior: 0.05,
             doc_rank_weight: 1.0,
@@ -178,6 +189,7 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.model, "jev-1.13.0");
         assert_eq!(config.threshold, 0.90);
+        assert_eq!(config.code_floor, 0.87);
         assert_eq!(config.doc_threshold, 0.60);
         assert_eq!(config.code_rank_prior, 0.05);
         assert_eq!(config.doc_rank_weight, 1.0);

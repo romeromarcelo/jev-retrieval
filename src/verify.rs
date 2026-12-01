@@ -54,6 +54,19 @@ pub struct FileVerdict {
     pub error: Option<String>,
 }
 
+/// The score a lane's files must reach to print. A file at or above `gate`
+/// is a match and brings along every file down to `floor`; with no match the
+/// answer is `gate`, which no file reaches, so the lane falls back to its
+/// best guesses exactly as a plain gate would. A `floor` above `gate` is a
+/// plain gate.
+pub fn keep_gate(scores: impl IntoIterator<Item = f64>, gate: f64, floor: f64) -> f64 {
+    if scores.into_iter().any(|score| score >= gate) {
+        floor.min(gate)
+    } else {
+        gate
+    }
+}
+
 struct BatchOutcome {
     file: String,
     score: f64,
@@ -198,4 +211,52 @@ fn aggregate(outcomes: Vec<BatchOutcome>) -> Vec<FileVerdict> {
         }
     }
     per_file.into_values().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn a_match_brings_along_the_files_down_to_the_floor() {
+        assert_eq!(keep_gate([0.93, 0.88, 0.40], 0.90, 0.87), 0.87);
+    }
+
+    #[test]
+    fn without_a_match_the_floor_keeps_nothing() {
+        assert_eq!(keep_gate([0.89, 0.88, 0.40], 0.90, 0.87), 0.90);
+        assert_eq!(keep_gate([], 0.90, 0.87), 0.90);
+    }
+
+    /// A score, gate or floor: any probability, or one on the grid of means
+    /// of two two-decimal answers, where scores meet a gate exactly.
+    fn score() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            0.0..=1.0f64,
+            (0u32..=200).prop_map(|halves| f64::from(halves) / 200.0),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn a_floor_only_adds_files_to_what_a_plain_gate_keeps(
+            scores in prop::collection::vec(score(), 0..12),
+            gate in score(),
+            floor in score(),
+        ) {
+            let keep = keep_gate(scores.iter().copied(), gate, floor);
+            let kept = |from: f64| scores.iter().filter(|score| **score >= from).count();
+            // Every file a plain gate keeps still prints, none under the
+            // lower of floor and gate does, and the lane has matches exactly
+            // when a plain gate finds one.
+            prop_assert!(keep <= gate);
+            prop_assert!(keep >= floor.min(gate));
+            prop_assert_eq!(kept(keep) == 0, kept(gate) == 0);
+            // A match prints every file from the floor up.
+            if kept(gate) > 0 {
+                prop_assert_eq!(kept(keep), kept(floor.min(gate)));
+            }
+        }
+    }
 }

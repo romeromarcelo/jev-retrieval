@@ -28,9 +28,10 @@ Examples:
 
 Works on source code and plain-text documents alike (markdown, rst, txt,
 html, org, tex, ...); PATH may be a directory or a single file. Code and
-document results are gated and ranked separately — code keeps score >= 0.90,
-documents >= 0.60 (prose scores run lower than code scores for equally
-relevant content) — and document results print after code results.
+document results are gated and ranked separately — a code file scoring >= 0.90
+is a match and brings along the code files down to 0.87, documents keep score
+>= 0.60 (prose scores run lower than code scores for equally relevant
+content) — and document results print after code results.
 
 Output lines are `path:start-end  score` — the line range of the best-matching
 content and a 0..1 relevance score. Results are ordered by relevance; plain
@@ -67,8 +68,8 @@ struct Args {
     #[arg(long)]
     candidates: Option<PathBuf>,
     /// Minimum relevance score (0..1) to keep a file (defaults from config:
-    /// 0.90 for code files, 0.60 for text documents; setting this applies one
-    /// value to both).
+    /// 0.90 for a code file, which then keeps code files down to 0.87, and
+    /// 0.60 for text documents; setting this applies one value to all three).
     #[arg(long)]
     threshold: Option<f64>,
     /// Maximum files printed, applied separately to code results and document
@@ -146,6 +147,7 @@ fn run(args: Args) -> Result<bool> {
     let mut config = Config::load(&root, args.config.as_deref())?;
     if let Some(threshold) = args.threshold {
         config.threshold = threshold;
+        config.code_floor = threshold;
         config.doc_threshold = threshold;
     }
     if let Some(top_k) = args.top_k {
@@ -163,8 +165,14 @@ fn run(args: Args) -> Result<bool> {
     if config.bm25_k1 <= 0.0 || !(0.0..=1.0).contains(&config.bm25_b) {
         anyhow::bail!("bm25_k1 must be > 0 and bm25_b between 0 and 1");
     }
-    if !(0.0..=1.0).contains(&config.threshold) || !(0.0..=1.0).contains(&config.doc_threshold) {
-        anyhow::bail!("threshold must be between 0 and 1");
+    for (name, gate) in [
+        ("threshold", config.threshold),
+        ("code_floor", config.code_floor),
+        ("doc_threshold", config.doc_threshold),
+    ] {
+        if !(0.0..=1.0).contains(&gate) {
+            anyhow::bail!("{name} must be between 0 and 1");
+        }
     }
     for (name, weight) in [
         ("doc_rank_weight", config.doc_rank_weight),
@@ -298,7 +306,8 @@ fn run(args: Args) -> Result<bool> {
     // displaced, reordered, or fallback-suppressed by documents — a shared
     // fallback measurably let kept documents silence the code lane's
     // below-threshold guesses and lose the right file (docs/BENCHMARKS.md);
-    // documents print after code. Each lane is capped at top_k.
+    // documents print after code. Each lane is capped at top_k. Only the
+    // code lane has a floor under its gate: for documents the two are one.
     let stage1_rank: HashMap<&str, usize> = candidate_files
         .iter()
         .map(|(file, rank)| (file.as_str(), *rank))
@@ -310,12 +319,20 @@ fn run(args: Args) -> Result<bool> {
     let mut ranked: Vec<RankedFile> = Vec::new();
     let mut any_real_match = false;
     let (mut code_shown, mut doc_shown) = (0usize, 0usize);
-    for (lane, gate, is_doc, label) in [
-        (code_lane, config.threshold, false, "code file"),
-        (doc_lane, config.doc_threshold, true, "document"),
+    let code_floor = config.code_floor.min(config.threshold);
+    for (lane, gate, floor, is_doc, label) in [
+        (code_lane, config.threshold, code_floor, false, "code file"),
+        (
+            doc_lane,
+            config.doc_threshold,
+            config.doc_threshold,
+            true,
+            "document",
+        ),
     ] {
+        let keep = verify::keep_gate(lane.iter().map(|v| v.score), gate, floor);
         let (mut lane_kept, lane_rest): (Vec<_>, Vec<_>) =
-            lane.into_iter().partition(|v| v.score >= gate);
+            lane.into_iter().partition(|v| v.score >= keep);
         // Per-lane fallback: on out-of-envelope queries (e.g. bug reports)
         // nothing may clear the gate; the best few verdicts marked `fallback`
         // beat silence for a calling agent, which can judge by score.
@@ -384,9 +401,9 @@ fn run(args: Args) -> Result<bool> {
         }));
     }
     // One stderr line whenever documents print: the lanes keep different
-    // gates, so sub-0.90 document scores after 0.9x code scores read as
-    // broken filtering to an agent that only knows the code threshold.
-    // Code-only runs stay stderr-silent.
+    // gates, so 0.6x document scores after 0.9x code scores read as broken
+    // filtering to an agent that only knows the code threshold. Code-only
+    // runs stay stderr-silent.
     if doc_shown > 0 {
         let docs = format!(
             "{doc_shown} document result(s) kept at score >= {:.2}",
@@ -394,8 +411,7 @@ fn run(args: Args) -> Result<bool> {
         );
         if code_shown > 0 {
             eprintln!(
-                "jevr: {code_shown} code result(s) kept at score >= {:.2}, then {docs}",
-                config.threshold
+                "jevr: {code_shown} code result(s) kept at score >= {code_floor:.2}, then {docs}"
             );
         } else {
             eprintln!("jevr: {docs}");
