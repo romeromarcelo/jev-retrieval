@@ -91,20 +91,12 @@ fn doc_membership_criteria() -> NoulCriteria {
     }
 }
 
-/// Listwise rerank: one Choice whose options are candidate file ids — a
-/// single ~0.3 s call ranks the whole kept set; probabilities are the rank
-/// scores.
-/// `any_doc` swaps "implements" for the content-neutral "contains" so prose
-/// candidates are not judged as implementations; all-code requests keep the
-/// original wording byte-for-byte (cache keys and measured behavior unchanged).
-pub fn listwise_rank(file_ids: impl Iterator<Item = String>, any_doc: bool) -> Question {
-    let instructions = if any_doc {
-        "Which file in `files` most likely contains what `concept` describes?"
-    } else {
-        "Which file in `files` most likely implements what `concept` describes?"
-    };
+/// Listwise rerank of documents: one Choice whose options are candidate file
+/// ids — a single ~0.3 s call ranks the whole kept set; probabilities are the
+/// rank scores. "Contains", not "implements": prose is not an implementation.
+pub fn listwise_rank(file_ids: impl Iterator<Item = String>) -> Question {
     Question::Choice {
-        instructions: instructions.into(),
+        instructions: "Which file in `files` most likely contains what `concept` describes?".into(),
         criteria: file_ids.map(|id| (id, None)).collect::<BTreeMap<_, _>>(),
     }
 }

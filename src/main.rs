@@ -1,7 +1,7 @@
 //! CLI entry point: wires Stage 0–3 together.
 //!
-//! Pipeline: walk → index refresh → keyword variants → candidate union →
-//! concurrent Jev verification → listwise rerank → render. Exit codes follow
+//! Pipeline: walk → query variants → ranked candidates per lane → concurrent
+//! Jev verification → per-lane ordering → render. Exit codes follow
 //! the grep convention for Unix composability: 0 = matches, 1 = none,
 //! 2 = usage/config error.
 
@@ -15,7 +15,7 @@ use jevr::{
     output::{self, Mode, RankedFile},
     rerank, verify, walk,
 };
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -61,9 +61,9 @@ struct Args {
     /// (repeatable, ≤4). Rarely needed: bare queries usually rank better.
     #[arg(short, long = "keywords")]
     keywords: Vec<String>,
-    /// File of repo-relative candidate paths (one per line); verifies only
-    /// those files instead of discovering candidates (`-k`, `--no-grep-union`
-    /// and `--hidden` are ignored).
+    /// File of repo-relative candidate paths (one per line, most likely
+    /// first); verifies only those files instead of discovering candidates
+    /// (`-k` and `--hidden` are ignored).
     #[arg(long)]
     candidates: Option<PathBuf>,
     /// Minimum relevance score (0..1) to keep a file (defaults from config:
@@ -81,9 +81,6 @@ struct Args {
     /// Explicit YAML config file.
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Disable the git-grep literal-vocabulary union.
-    #[arg(long)]
-    no_grep_union: bool,
     /// Disable the response cache (~/.cache/jevr); every request
     /// hits the network and is billed.
     #[arg(long)]
@@ -160,9 +157,6 @@ fn run(args: Args) -> Result<bool> {
     if let Some(concurrency) = args.concurrency {
         config.concurrency = concurrency;
     }
-    if args.no_grep_union {
-        config.git_grep_union = false;
-    }
     if args.no_cache {
         config.cache = false;
     }
@@ -172,8 +166,19 @@ fn run(args: Args) -> Result<bool> {
     if !(0.0..=1.0).contains(&config.threshold) || !(0.0..=1.0).contains(&config.doc_threshold) {
         anyhow::bail!("threshold must be between 0 and 1");
     }
-    if !config.doc_rank_weight.is_finite() || config.doc_rank_weight < 0.0 {
-        anyhow::bail!("doc_rank_weight must be a finite value >= 0");
+    for (name, weight) in [
+        ("doc_rank_weight", config.doc_rank_weight),
+        ("code_rank_prior", config.code_rank_prior),
+        ("bm25_k3", config.bm25_k3),
+        ("title_boost", config.title_boost),
+        ("window_weight", config.window_weight),
+    ] {
+        if !weight.is_finite() || weight < 0.0 {
+            anyhow::bail!("{name} must be a finite value >= 0");
+        }
+    }
+    if !(0.0..1.0).contains(&config.doc_feedback_weight) {
+        anyhow::bail!("doc_feedback_weight must be at least 0 and below 1");
     }
     if config.concurrency == 0 {
         anyhow::bail!("concurrency must be at least 1");
@@ -191,33 +196,21 @@ fn run(args: Args) -> Result<bool> {
         Mode::PathsOnly
     };
 
-    // Stage 1 (local, synchronous, stateless): walk, BM25-score, union.
+    // Stage 1 (local, synchronous, stateless): walk, then rank each lane.
     // An explicit --candidates file bypasses the whole stage (Unix seam for
     // external generators); otherwise the eager BM25 index is rebuilt per
     // invocation — at repo scale the cost is file I/O + tokenization, well
     // under the 1 s Stage-1 budget, so no index directory is persisted.
-    let candidate_files: Vec<String> = if let Some(file) = single_file {
-        vec![file]
+    // Every candidate carries its rank within its lane.
+    let candidate_files: Vec<(String, usize)> = if let Some(file) = single_file {
+        vec![(file, 0)]
     } else if let Some(list) = &args.candidates {
-        std::fs::read_to_string(list)
-            .with_context(|| format!("read candidates file {}", list.display()))?
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(String::from)
-            .collect()
+        let listed = std::fs::read_to_string(list)
+            .with_context(|| format!("read candidates file {}", list.display()))?;
+        let files = listed.lines().map(str::trim).filter(|l| !l.is_empty());
+        candidates::in_given_order(files.map(String::from))
     } else {
         let variants = expansion::variants(&args.query, &args.keywords);
-        // git grep runs in the background while the walk and BM25 scan proceed.
-        let grep = config.git_grep_union.then(|| {
-            let grep_keywords: Vec<String> = variants
-                .iter()
-                .flat_map(|v| v.split(','))
-                .map(|k| k.trim().to_owned())
-                .filter(|k| !k.is_empty())
-                .collect();
-            candidates::spawn_git_grep(&root, grep_keywords)
-        });
         let walked = walk::searchable_files(&root, args.hidden)?;
         if walked.is_empty() {
             // Distinguish "nothing indexable here" from "nothing relevant":
@@ -232,8 +225,9 @@ fn run(args: Args) -> Result<bool> {
         // code and, sharing one index, crowd code out of the candidate_cap
         // slots — a shared index measurably lost correct code files on
         // doc-heavy repos (docs/BENCHMARKS.md). Separate indexes keep the code
-        // lane's candidate selection independent of how many docs exist.
-        let mut variant_lists: Vec<Vec<String>> = Vec::new();
+        // lane's candidate selection independent of how many docs exist, and
+        // let each lane score the way its own measurements favor.
+        let mut ranked = Vec::new();
         for kind in [walk::FileKind::Code, walk::FileKind::Doc] {
             let lane: Vec<PathBuf> = walked
                 .iter()
@@ -243,41 +237,20 @@ fn run(args: Args) -> Result<bool> {
             if lane.is_empty() {
                 continue;
             }
-            let index = bm25::Bm25Index::build_from_files(
-                &root,
-                &lane,
-                config.bm25_k1,
-                config.bm25_b,
-                &variants,
-            );
-            variant_lists.extend(
-                variants
-                    .iter()
-                    .map(|variant| index.top(variant, config.candidate_cap)),
-            );
+            let index =
+                bm25::Bm25Index::build_from_files(&root, &lane, config.ranker(kind), &variants);
+            let lists: Vec<Vec<String>> = (0..variants.len())
+                .map(|variant| index.top(variant, config.candidate_cap))
+                .collect();
+            ranked.extend(candidates::union_candidates(&lists));
         }
-        let grep_hits = match grep {
-            Some(search) => {
-                let walked_rel: BTreeSet<String> = walked
-                    .iter()
-                    .map(|p| {
-                        p.strip_prefix(&root)
-                            .unwrap_or(p)
-                            .to_string_lossy()
-                            .into_owned()
-                    })
-                    .collect();
-                candidates::git_grep_hits(search, &walked_rel)
-            }
-            None => Vec::new(),
-        };
-        candidates::union_candidates(&variant_lists, &grep_hits)
+        ranked
     };
     if candidate_files.is_empty() {
         return Ok(false);
     }
 
-    // Stages 2–3 (Jev, async): verify concurrently, then rerank the kept set.
+    // Stages 2–3 (Jev, async): verify concurrently, then order each lane.
     // Current-thread runtime: the workload is pure HTTP I/O, worker threads
     // would add nothing. Head snippets are captured from the same read that
     // feeds windowing, so no file is read twice.
@@ -297,7 +270,7 @@ fn run(args: Args) -> Result<bool> {
     let client = JevClient::new(key, cache_dir);
     let mut batches = Vec::new();
     let mut head_by_file: std::collections::BTreeMap<String, String> = Default::default();
-    for rel in &candidate_files {
+    for (rel, _) in &candidate_files {
         let abs = root.join(rel);
         let Ok(text) = std::fs::read_to_string(&abs) else {
             eprintln!("jevr: warning: skipping unreadable {rel}");
@@ -321,13 +294,15 @@ fn run(args: Args) -> Result<bool> {
         config.concurrency,
     ));
     // Result lanes: code and documents keep separate thresholds, separate
-    // empty-result fallbacks, and separate reranks. Code results are ranked
-    // among themselves with the measured "implements" Choice and are never
+    // empty-result fallbacks, and separate orderings. Code results are never
     // displaced, reordered, or fallback-suppressed by documents — a shared
     // fallback measurably let kept documents silence the code lane's
     // below-threshold guesses and lose the right file (docs/BENCHMARKS.md);
-    // documents rank among themselves with the coverage phrasing and print
-    // after code. Each lane is capped at top_k.
+    // documents print after code. Each lane is capped at top_k.
+    let stage1_rank: HashMap<&str, usize> = candidate_files
+        .iter()
+        .map(|(file, rank)| (file.as_str(), *rank))
+        .collect();
     let (code_lane, doc_lane): (Vec<_>, Vec<_>) = verdicts
         .into_iter()
         .filter(|v| v.error.is_none())
@@ -335,108 +310,78 @@ fn run(args: Args) -> Result<bool> {
     let mut ranked: Vec<RankedFile> = Vec::new();
     let mut any_real_match = false;
     let (mut code_shown, mut doc_shown) = (0usize, 0usize);
-    // Every lane is gated first and then all lanes rerank concurrently: each
-    // rerank is an independent request, so a mixed corpus pays one round trip
-    // instead of two. Notices print per lane, in lane order.
-    let mut gated = Vec::new();
-    for (lane, gate, any_doc, label) in [
+    for (lane, gate, is_doc, label) in [
         (code_lane, config.threshold, false, "code file"),
         (doc_lane, config.doc_threshold, true, "document"),
     ] {
-        if lane.is_empty() {
-            continue;
-        }
         let (mut lane_kept, lane_rest): (Vec<_>, Vec<_>) =
             lane.into_iter().partition(|v| v.score >= gate);
         // Per-lane fallback: on out-of-envelope queries (e.g. bug reports)
         // nothing may clear the gate; the best few verdicts marked `fallback`
         // beat silence for a calling agent, which can judge by score.
-        let lane_fallback = lane_kept.is_empty() && config.empty_fallback > 0;
-        let mut notice = None;
-        if lane_fallback {
+        let fallback = lane_kept.is_empty() && config.empty_fallback > 0;
+        if fallback {
             lane_kept = lane_rest;
             lane_kept.sort_by(|a, b| b.score.total_cmp(&a.score));
             lane_kept.truncate(config.empty_fallback);
             lane_kept.retain(|v| v.score > 0.0);
             if !lane_kept.is_empty() {
-                notice = Some(format!(
+                eprintln!(
                     "jevr: no {label} scored >= {gate:.2}; showing the best {} below-threshold guesses",
                     lane_kept.len()
-                ));
+                );
             }
         }
-        lane_kept.sort_by(|a, b| b.score.total_cmp(&a.score));
         if lane_kept.is_empty() {
             continue;
         }
-        if !lane_fallback {
-            any_real_match = true;
-        }
-        let heads: Vec<(String, String)> = lane_kept
-            .iter()
-            .map(|v| {
-                let head = head_by_file.get(&v.file).cloned().unwrap_or_default();
-                (v.file.clone(), head)
-            })
-            .collect();
-        gated.push((lane_kept, lane_fallback, any_doc, notice, heads));
-    }
-    let rankings = runtime.block_on(futures::future::join_all(gated.iter().map(
-        |(_, _, any_doc, _, heads)| {
-            rerank::rank_kept(&client, &config.model, &args.query, heads, *any_doc)
-        },
-    )));
-    for ((lane, fallback, any_doc, notice, _), ranking) in gated.into_iter().zip(rankings) {
-        if let Some(notice) = notice {
-            eprintln!("{notice}");
-        }
-        let rank_probabilities = match ranking {
-            Ok(lane_ranked) => Some(
-                lane_ranked
-                    .into_iter()
-                    .collect::<std::collections::BTreeMap<_, _>>(),
-            ),
-            Err(e) => {
-                eprintln!("jevr: warning: rerank failed, ordering by score: {e}");
-                None
-            }
-        };
-        let mut lane_ranked: Vec<RankedFile> = lane
-            .into_iter()
-            .map(|verdict| RankedFile {
-                rank_probability: rank_probabilities
-                    .as_ref()
-                    .and_then(|m| m.get(&verdict.file).copied()),
-                fallback,
-                verdict,
-            })
-            .collect();
-        if any_doc {
+        any_real_match |= !fallback;
+        let mut rank_probabilities = None;
+        if is_doc {
             // Documents order by score + doc_rank_weight × rank_probability:
             // a single listwise Choice is winner-take-all, which ranks well
             // when one file holds the answer but under-resolves the rest when
             // many documents are relevant; fusing in the calibrated verify
-            // score fixed that (measured, docs/BENCHMARKS.md). Code keeps pure
-            // rerank order below — the all-code path is unaffected by fusion.
-            let w = config.doc_rank_weight;
-            let key = |r: &RankedFile| r.verdict.score + w * r.rank_probability.unwrap_or(0.0);
-            lane_ranked.sort_by(|a, b| key(b).total_cmp(&key(a)));
-        } else if rank_probabilities.is_some() {
-            lane_ranked.sort_by(|a, b| {
-                b.rank_probability
-                    .unwrap_or(0.0)
-                    .total_cmp(&a.rank_probability.unwrap_or(0.0))
-            });
+            // score fixed that (measured, docs/BENCHMARKS.md).
+            lane_kept.sort_by(|a, b| b.score.total_cmp(&a.score));
+            let heads: Vec<(String, String)> = lane_kept
+                .iter()
+                .map(|v| {
+                    let head = head_by_file.get(&v.file).cloned().unwrap_or_default();
+                    (v.file.clone(), head)
+                })
+                .collect();
+            let ranking = rerank::rank_kept(&client, &config.model, &args.query, &heads);
+            let rerank: HashMap<String, f64> = match runtime.block_on(ranking) {
+                Ok(lane_ranked) => lane_ranked.into_iter().collect(),
+                Err(e) => {
+                    eprintln!("jevr: warning: rerank failed, ordering by score: {e}");
+                    HashMap::new()
+                }
+            };
+            let fused = |v: &verify::FileVerdict| {
+                v.score + config.doc_rank_weight * rerank.get(&v.file).copied().unwrap_or(0.0)
+            };
+            lane_kept.sort_by(|a, b| fused(b).total_cmp(&fused(a)));
+            rank_probabilities = (!rerank.is_empty()).then_some(rerank);
+        } else {
+            rerank::order_code(&mut lane_kept, &stage1_rank, config.code_rank_prior);
         }
-        lane_ranked.truncate(config.top_k);
-        if !fallback {
-            if any_doc {
-                doc_shown = lane_ranked.len();
-            } else {
-                code_shown = lane_ranked.len();
+        lane_kept.truncate(config.top_k);
+        if !fallback && is_doc {
+            doc_shown = lane_kept.len();
+        } else if !fallback {
+            code_shown = lane_kept.len();
+        }
+        ranked.extend(lane_kept.into_iter().map(|verdict| {
+            RankedFile {
+                rank_probability: rank_probabilities
+                    .as_ref()
+                    .and_then(|p| p.get(&verdict.file).copied()),
+                fallback,
+                verdict,
             }
-        }
-        ranked.extend(lane_ranked);
+        }));
     }
     // One stderr line whenever documents print: the lanes keep different
     // gates, so sub-0.90 document scores after 0.9x code scores read as

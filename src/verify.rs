@@ -41,6 +41,11 @@ pub struct FileVerdict {
     pub file: String,
     /// max(window nouls, file noul) across all batches.
     pub score: f64,
+    /// Highest whole-file answer across all batches. With the best window's
+    /// answer it orders the code lane: their sum separates files that `score`,
+    /// the larger of the two, ties.
+    #[serde(skip)]
+    pub file_score: f64,
     /// (start_line, end_line, noul) of the best-scoring window, for --snippets.
     pub best_window: Option<(usize, usize, f64)>,
     /// Snippet text of the best-scoring window.
@@ -52,6 +57,7 @@ pub struct FileVerdict {
 struct BatchOutcome {
     file: String,
     score: f64,
+    file_score: f64,
     best: Option<(usize, usize, f64, String)>,
     error: Option<String>,
 }
@@ -125,6 +131,7 @@ async fn run_batch(
         Err(e) => BatchOutcome {
             file: batch.file,
             score: 0.0,
+            file_score: 0.0,
             best: None,
             error: Some(e.to_string()),
         },
@@ -148,6 +155,7 @@ fn into_outcome(batch: WindowBatch, resp: &JevResponse) -> BatchOutcome {
     BatchOutcome {
         file: batch.file,
         score: window_best.max(file_score),
+        file_score,
         best,
         error: None,
     }
@@ -164,6 +172,7 @@ fn aggregate(outcomes: Vec<BatchOutcome>) -> Vec<FileVerdict> {
             .or_insert_with(|| FileVerdict {
                 file: outcome.file.clone(),
                 score: 0.0,
+                file_score: 0.0,
                 best_window: None,
                 best_snippet: None,
                 error: None,
@@ -178,6 +187,7 @@ fn aggregate(outcomes: Vec<BatchOutcome>) -> Vec<FileVerdict> {
             None => {
                 verdict.error = None;
                 verdict.score = verdict.score.max(outcome.score);
+                verdict.file_score = verdict.file_score.max(outcome.file_score);
                 if let Some((start, end, p, snippet)) = outcome.best {
                     if verdict.best_window.is_none_or(|(_, _, b)| p > b) {
                         verdict.best_window = Some((start, end, p));

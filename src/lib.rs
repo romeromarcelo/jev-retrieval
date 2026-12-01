@@ -1,12 +1,14 @@
 //! jevr (Jev Retrieval): three-stage concept-to-files retrieval.
 //!
-//! Stage 1 generates recall-oriented candidates locally (BM25 +
-//! keyword-variant union); Stages 2–3 use TypeSafe Jev for precision-oriented
-//! verification and a final listwise ranking.
+//! Stage 1 ranks recall-oriented candidates locally (BM25, one index per
+//! lane); Stage 2 uses TypeSafe Jev for precision-oriented verification, and
+//! Stage 3 orders each lane: code from the answers it already has, documents
+//! with one listwise ranking.
 
-/// Stage 1: per-kind BM25 indexes over subtoken-aware code tokens.
+/// Stage 1: one BM25 ranking per lane — code by subtoken-aware tokens and
+/// its best window, documents by stems with query feedback.
 pub mod bm25;
-/// Stage 1: BM25 ∪ git-grep candidate union, capped per variant and lane.
+/// Stage 1: each lane's candidates across query variants, with their rank.
 pub mod candidates;
 /// All tunables in one struct; precedence defaults < YAML < CLI flags.
 pub mod config;
@@ -16,7 +18,7 @@ pub mod expansion;
 pub mod jev;
 /// Output renderers: `path:start-end  score`, `--snippets`, `--json`.
 pub mod output;
-/// Stage 3: one listwise Choice per lane orders the kept files.
+/// Stage 3: final order per lane; only documents ask a listwise Choice.
 pub mod rerank;
 /// Stage 2: concurrent per-file verification against Noul questions.
 pub mod verify;

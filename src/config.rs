@@ -6,6 +6,8 @@
 //! PINNED — calibration shifts between Jev versions would silently
 //! invalidate the thresholds.
 
+use crate::bm25::Ranker;
+use crate::walk::FileKind;
 use anyhow::{Context, Result};
 use std::path::Path;
 
@@ -29,15 +31,23 @@ pub struct Config {
     /// relevant than not" semantics above the Noul 0.5 coin-flip floor. An
     /// explicit --threshold overrides both thresholds.
     pub doc_threshold: f64,
+    /// Code-lane ordering: code files sort by best-window answer + whole-file
+    /// answer − code_rank_prior × ln(1 + Stage 1 rank), with no rerank
+    /// request. The sum resolves files the gate's max ties, and the prior
+    /// lets the file Stage 1 preferred win a near-tie. A listwise rerank of
+    /// the same verification answers puts the right file first on 0.698 of
+    /// 315 localization queries, this order on 0.746; on concept queries
+    /// nDCG@10 is 0.785 against 0.818. 0.03 and 0.05 score alike and 0.08
+    /// lower (docs/BENCHMARKS.md §14). 0 orders by the answers alone.
+    pub code_rank_prior: f64,
     /// Document-lane ordering fusion: documents sort by
-    /// score + doc_rank_weight × rank_probability (code keeps pure rerank
-    /// order). A single listwise Choice is winner-take-all — sharp when one
-    /// file holds the answer (code, SciFact-style queries) but poorly resolved
-    /// below the winner when many documents are relevant. Fusing the calibrated
-    /// verify score with the rerank probability measured +0.007 SciFact nDCG@10
-    /// and +0.002 NFCorpus, flat across w ∈ [0.5, 2.0] (docs/BENCHMARKS.md);
-    /// w = 1.0 is the plateau center. 0 disables fusion (pure score order for
-    /// documents).
+    /// score + doc_rank_weight × rank_probability. A single listwise Choice
+    /// is winner-take-all — sharp when one file holds the answer
+    /// (SciFact-style queries) but poorly resolved below the winner when many
+    /// documents are relevant. Fusing the calibrated verify score with the
+    /// rerank probability measured +0.007 SciFact nDCG@10 and +0.002
+    /// NFCorpus, flat across w ∈ [0.5, 2.0] (docs/BENCHMARKS.md); w = 1.0 is
+    /// the plateau center. 0 disables fusion (pure score order for documents).
     pub doc_rank_weight: f64,
     /// Stage 1 per-variant cap, applied before the candidate union.
     pub candidate_cap: usize,
@@ -59,14 +69,31 @@ pub struct Config {
     /// so ten would silently lose the tail. 25 lines matches the rerank head
     /// size — enough to judge relevance and harvest symbols for grep.
     pub snippet_lines: usize,
-    /// git grep union as literal-vocabulary insurance for queries whose exact
-    /// terms appear verbatim in the code.
-    pub git_grep_union: bool,
     /// BM25 term-frequency saturation. Code-search tuning evidence puts the
     /// useful grid at k1 ∈ [0.7, 1.3] (Zhang et al., NLP4Prog 2021).
     pub bm25_k1: f64,
     /// BM25 length normalization; grid b ∈ [0.7, 1.0] for code corpora.
     pub bm25_b: f64,
+    /// Saturation of a term's frequency in the query: a term the query
+    /// repeats c times weighs c·(k3+1)/(c+k3). A bug report repeats what it
+    /// is about; 0 counts every term once.
+    pub bm25_k3: f64,
+    /// Weight added to the terms of the query's first line, a bug report's
+    /// title. With bm25_k3 and window_weight it puts the gold file in Stage
+    /// 1's top 5 on 0.74 of the 250 SWE-bench Lite instances outside the
+    /// gate's sample, up from 0.63 (docs/BENCHMARKS.md §14). In a one-line
+    /// query every term gets it alike.
+    pub title_boost: f64,
+    /// Code lane only: share of a file's best 100-line window BM25 added to
+    /// its score, so one dense region out-ranks scattered mentions. Measured
+    /// null on documents, which keep 0 (docs/BENCHMARKS.md §14).
+    pub window_weight: f64,
+    /// Document lane only: weight of the 10 feedback terms a query's 10 best
+    /// documents add to it, the original terms keeping the rest. 0.1 raised
+    /// BEIR NFCorpus nDCG@10 0.377 → 0.395 at no cost to SciFact; at 0.2
+    /// NanoRTEB's candidates already get worse, and any feedback loses gold
+    /// files on code (docs/BENCHMARKS.md §14). 0 disables it.
+    pub doc_feedback_weight: f64,
     /// Client-side Jev response cache under ~/.cache/jevr/ (TypeSafe
     /// bills identical resent states in full — no server-side caching exists).
     /// Keys include file content, so entries never go stale; disable with
@@ -80,15 +107,19 @@ impl Default for Config {
             model: "jev-1.13.0".into(),
             threshold: 0.90,
             doc_threshold: 0.60,
+            code_rank_prior: 0.05,
             doc_rank_weight: 1.0,
             candidate_cap: 30,
             concurrency: 32,
             empty_fallback: 3,
             top_k: 10,
             snippet_lines: 25,
-            git_grep_union: true,
             bm25_k1: 1.2,
             bm25_b: 0.75,
+            bm25_k3: 2.0,
+            title_boost: 3.0,
+            window_weight: 0.5,
+            doc_feedback_weight: 0.1,
             cache: true,
         }
     }
@@ -115,6 +146,22 @@ impl Config {
         Ok(Self::default())
     }
 
+    /// Stage 1 scoring of one lane. The lanes differ where the measurements
+    /// did: code scores its best window and matches exact tokens, documents
+    /// match stems and expand the query from their own best results.
+    pub fn ranker(&self, kind: FileKind) -> Ranker {
+        let code = kind == FileKind::Code;
+        Ranker {
+            k1: self.bm25_k1,
+            b: self.bm25_b,
+            k3: self.bm25_k3,
+            title_boost: self.title_boost,
+            window_weight: if code { self.window_weight } else { 0.0 },
+            stem: !code,
+            feedback_weight: if code { 0.0 } else { self.doc_feedback_weight },
+        }
+    }
+
     fn from_yaml(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("read config {}", path.display()))?;
@@ -132,13 +179,31 @@ mod tests {
         assert_eq!(config.model, "jev-1.13.0");
         assert_eq!(config.threshold, 0.90);
         assert_eq!(config.doc_threshold, 0.60);
+        assert_eq!(config.code_rank_prior, 0.05);
         assert_eq!(config.doc_rank_weight, 1.0);
         assert_eq!(config.candidate_cap, 30);
         assert_eq!(config.concurrency, 32);
         assert_eq!(config.empty_fallback, 3);
         assert_eq!(config.snippet_lines, 25);
-        assert!(config.git_grep_union);
+        assert_eq!(config.bm25_k3, 2.0);
+        assert_eq!(config.title_boost, 3.0);
+        assert_eq!(config.window_weight, 0.5);
+        assert_eq!(config.doc_feedback_weight, 0.1);
         assert!(config.cache);
+    }
+
+    #[test]
+    fn each_lane_gets_only_its_measured_refinements() {
+        let config = Config::default();
+        let (code, docs) = (config.ranker(FileKind::Code), config.ranker(FileKind::Doc));
+        assert_eq!(
+            (code.window_weight, code.stem, code.feedback_weight),
+            (0.5, false, 0.0)
+        );
+        assert_eq!(
+            (docs.window_weight, docs.stem, docs.feedback_weight),
+            (0.0, true, 0.1)
+        );
     }
 
     #[test]

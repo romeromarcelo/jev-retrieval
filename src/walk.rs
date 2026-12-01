@@ -29,8 +29,8 @@ pub const SKIP_DIRS: &[&str] = &[
     "venv",
 ];
 
-/// Content kind of a searchable file: selects the Jev question set that
-/// verifies it (Stage 2) and the rerank phrasing (Stage 3).
+/// Content kind of a searchable file: selects how Stage 1 ranks it, the Jev
+/// question set that verifies it (Stage 2) and how Stage 3 orders it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileKind {
     Code,

@@ -173,15 +173,10 @@ fn doc_questions_serialize_with_text_paths_and_coverage_criteria() {
 }
 
 #[test]
-fn listwise_rank_keeps_the_code_phrasing_byte_identical_without_docs() {
+fn listwise_rank_keeps_the_document_phrasing_byte_identical() {
     use jevr::jev::questions::listwise_rank;
 
-    let code = serde_json::to_value(listwise_rank(["f0".to_string()].into_iter(), false)).unwrap();
-    assert_eq!(
-        code["instructions"],
-        json!("Which file in `files` most likely implements what `concept` describes?")
-    );
-    let doc = serde_json::to_value(listwise_rank(["f0".to_string()].into_iter(), true)).unwrap();
+    let doc = serde_json::to_value(listwise_rank(["f0".to_string()].into_iter())).unwrap();
     assert_eq!(
         doc["instructions"],
         json!("Which file in `files` most likely contains what `concept` describes?")

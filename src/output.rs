@@ -19,7 +19,8 @@ pub enum Mode {
 }
 
 /// A kept file in final order: its verdict plus the Stage 3 rank probability
-/// (None when the rerank call failed and order degraded to Noul score).
+/// (None for code files, which no rerank orders, and for documents when the
+/// rerank call failed and order degraded to Noul score).
 #[derive(serde::Serialize)]
 pub struct RankedFile {
     #[serde(flatten)]
@@ -116,6 +117,7 @@ mod tests {
             verdict: FileVerdict {
                 file: "src/lib.rs".into(),
                 score: 0.95,
+                file_score: 0.95,
                 best_window: Some((10, 10 + snippet.lines().count() - 1, 0.95)),
                 best_snippet: Some(snippet.into()),
                 error: None,
