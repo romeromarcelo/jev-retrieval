@@ -8,12 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 Better results for fewer requests: a pasted bug report now costs a quarter
 to two fifths of what it did, the right file comes first more often, and
 full-corpus document retrieval improves on every benchmark. Evidence for
 every entry: docs/BENCHMARKS.md §14 and §15.
 
-| Benchmark | 0.2.2 | This release |
+| Benchmark | 0.2.2 | 0.3.0 |
 |---|---|---|
 | SWE-bench Lite, Recall@1 / any-gold@10 / MRR (means of draws) | 0.728 / 0.898 / 0.808 | 0.780 / 0.900 / 0.836 |
 | SWE-bench Lite, requests and bill per instance | 691, $0.168 | 148, $0.040 |
@@ -180,7 +182,8 @@ First public release, published to [crates.io](https://crates.io/crates/jevr).
   record (`docs/BENCHMARKS.md`): 0.900 any-gold@10 on SWE-bench Lite file
   localization, nDCG@10 0.778 on BEIR SciFact and 0.363 on NFCorpus.
 
-[Unreleased]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/romeromarcelo/jev-retrieval/compare/v0.1.1...v0.2.0
