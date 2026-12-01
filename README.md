@@ -29,11 +29,12 @@ repository state — point it at any codebase *or* plain-text document corpus
 Ask *"where is the websocket reconnect logic?"* or *"how do I configure
 retry backoff?"* and get back a ranked list of files and line ranges, each
 with a calibrated relevance probability — ready to open at the right spot.
-That recipe scores **0.900** any-gold@10 on SWE-bench Lite file localization,
-beats published BM25 and cross-encoder baselines on BEIR, and places
-**2nd of 90 models** on the HAKARI-Bench NanoRTEB reranking leaderboard —
-ahead of every dedicated cross-encoder on the board — at roughly 2 seconds
-and a cent per cold query ([benchmarks](#benchmarks)).
+That recipe puts the right file first on **77%** of SWE-bench Lite bug
+reports (0.864 any-gold@10), beats published BM25 and cross-encoder
+baselines on BEIR, and places **2nd of 90 models** on the HAKARI-Bench
+NanoRTEB reranking leaderboard — ahead of every dedicated cross-encoder on
+the board — at roughly 2 seconds and a few cents per cold query
+([benchmarks](#benchmarks)).
 
 ## Demo
 
@@ -68,17 +69,23 @@ muscle memory, without steering or instructions.
 
 | Benchmark | Metric | jevr | Anchors |
 |---|---|---|---|
-| SWE-bench Lite, file localization (50-sample) | any-gold@10 | **0.900** | BM25@27K 0.513 · Agentless (GPT-4o) 0.697 |
+| SWE-bench Lite, file localization (50-sample, mean of 5 draws) | Recall@1 · any-gold@10 | **0.768** · **0.864** | any-gold@10: BM25@27K 0.513 · Agentless (GPT-4o) 0.697 |
 | Loc-Bench V1, Feature Request (30-sample) | any-gold@10 | 0.700 | multi-turn agent loops 0.675–0.834 (strict, full set) |
-| BEIR SciFact (300 queries) | nDCG@10 | **0.778** | BM25 0.665 · BM25+CE 0.688 · best zero-shot reranker 0.777 |
-| BEIR NFCorpus (323 queries) | nDCG@10 | 0.363 | BM25 0.325 · BM25+CE 0.350 · best zero-shot reranker **0.399** |
+| BEIR SciFact (300 queries) | nDCG@10 | **0.802** | BM25 0.665 · BM25+CE 0.688 · best zero-shot reranker 0.777 |
+| BEIR NFCorpus (323 queries) | nDCG@10 | 0.395 | BM25 0.325 · BM25+CE 0.350 · best zero-shot reranker **0.399** |
 | HAKARI-Bench NanoRTEB, Reranking (14 tasks, 2,390 queries) | nDCG@10 | **0.790** | **#2 of 90 leaderboard models** — #1 is an 8B embedder at 0.811 |
 | HAKARI-Bench NanoRTEB, Retrieval | nDCG@10 | 0.678 | #10 of 77 with `candidate_cap: 100` (0.604, #19 at defaults) · BM25 0.355 |
 
-On SciFact the pipeline edges past the best published zero-shot reranker
+The Loc-Bench and NanoRTEB Retrieval rows were measured with v0.2.2 and not
+repeated after the Stage 1 changes of
+[docs/BENCHMARKS.md §14](docs/BENCHMARKS.md); those changes raise NanoRTEB
+Retrieval at defaults to 0.619, from 0.605 when the v0.2.2 bundle is
+replayed.
+
+On SciFact the pipeline is past the best published zero-shot reranker
 number we could verify — at ~2 s per query where those systems report
-30–76 s. On NFCorpus it beats the BM25 and cross-encoder baselines but does
-**not** reach the LLM-reranker frontier.
+30–76 s. On NFCorpus it beats the BM25 and cross-encoder baselines and
+comes within 0.004 of the LLM-reranker frontier, without reaching it.
 
 On [HAKARI-Bench](https://huggingface.co/spaces/hakari-bench/leaderboard)
 NanoRTEB — 14 specialized-domain retrieval tasks (legal, finance,
@@ -107,8 +114,9 @@ requests whose bytes actually changed.
 A single benchmark is never enough: protocols, caveats, and rejected
 ablations are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), and the
 SWE-bench, BEIR and NanoRTEB numbers are reproducible with the scripts and
-guides in [benchmarks/](benchmarks/), or replayable offline from the
-published response bundles.
+guides in [benchmarks/](benchmarks/). The published response bundles replay
+v0.2.2 offline: the NanoRTEB rows above, and that release's 0.900
+(SWE-bench any-gold@10), 0.778 (SciFact) and 0.363 (NFCorpus).
 
 ## Installation
 
@@ -171,9 +179,9 @@ Prefer bare queries: supplying hand-tuned `-k` keyword variants measured
 
 ### Output
 
-Results are ordered by relevance (a listwise rerank when it succeeds, score
-order otherwise). Code results print first, then document results — each lane
-keeps its own threshold, rerank, and `top-k` cap — and whenever documents
+Results are ordered by relevance. Code results print first, then document
+results — each lane keeps its own threshold, ordering, and `top-k` cap — and
+whenever documents
 print, one stderr line announces the split (e.g. `jevr: 7 code result(s) kept
 at score >= 0.90, then 3 document result(s) kept at score >= 0.60`).
 
@@ -195,13 +203,12 @@ silence.
 | `[PATH]` (positional) | Directory or file to search (default `.`) |
 | `-p, --path <PATH>` | Same as the positional PATH |
 | `-k, --keywords <CSV>` | Comma-keyword Stage-1 variant (repeatable, ≤4) |
-| `--candidates <FILE>` | Repo-relative paths, one per line; skips Stage 1 |
+| `--candidates <FILE>` | Repo-relative paths, one per line, most likely first; skips Stage 1 |
 | `--threshold <F>` | Minimum relevance score to keep a file (defaults: 0.90 code, 0.60 docs; sets both) |
 | `--top-k <N>` | Maximum files printed per lane — code and documents separately (default 10) |
 | `--model <ID>` | Jev model (default pinned `jev-1.13.0`) |
 | `--config <FILE>` | Explicit YAML config file |
 | `--concurrency <N>` | Concurrent verification requests (default 32) |
-| `--no-grep-union` | Disable the git-grep literal-vocabulary union |
 | `--no-cache` | Disable the response cache; every request is billed |
 | `--hidden` | Include hidden files and directories |
 | `--paths-only` / `--snippets` / `--json` | Output mode (mutually exclusive; default `--paths-only`) |
@@ -210,13 +217,15 @@ silence.
 ## How it works
 
 1. **Stage 1 — candidates (local, ~0.2 s, free).** A gitignore-aware walk
-   feeds an in-memory BM25 index with a code-aware tokenizer; the top files
-   per lane are unioned with `git grep` hits. Nothing is persisted.
+   feeds one in-memory BM25 index per lane with a code-aware tokenizer. Code
+   files also score by their best 100-line window; documents match on word
+   stems, with one round of query feedback. Nothing is persisted.
 2. **Stage 2 — verification (Jev, concurrent, ~2 s).** Every candidate is
    split into overlapping 100-line windows; each window and the whole file
    get a calibrated relevance probability from measured question phrasings.
-3. **Stage 3 — ranking (Jev, one request per lane).** A single listwise
-   question orders each lane's kept files.
+3. **Stage 3 — ordering.** Kept code files are ordered from the answers
+   Stage 2 already has and their Stage 1 rank, with no further request; a
+   single listwise question (one Jev request) orders the kept documents.
 
 The full machinery — window caps, question phrasing evidence, retry and
 cache policy, per-tunable rationale — is documented in the
@@ -227,9 +236,10 @@ cache policy, per-tunable rationale — is documented in the
 - **You know the exact string.** For literal strings, regexes, or known
   symbol names, `grep`/`rg` is faster and free. The tools compose: one jevr
   query reveals the real symbol names, one grep then finds every occurrence.
-- **You have no API key or budget.** Stage 2/3 call a paid network API
-  (roughly a cent per cold query; warm repeats are free via the response
-  cache under `~/.cache/jevr/`).
+- **You have no API key or budget.** Stage 2/3 call a paid network API (a
+  few cents per cold query on a code repository, a fraction of a cent on a
+  document corpus; warm repeats are free via the response cache under
+  `~/.cache/jevr/`).
 - **You need offline or air-gapped search.** Verification requires network
   access.
 

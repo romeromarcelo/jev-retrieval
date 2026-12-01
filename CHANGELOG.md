@@ -8,6 +8,51 @@ and this project adheres to
 
 ## [Unreleased]
 
+Evidence for every entry: docs/BENCHMARKS.md §14.
+
+### Changed
+
+- Stage 1 weighs the query: a repeated term counts more, with saturation
+  (`bm25_k3`), and the terms of the query's first line count more still
+  (`title_boost`). The code lane also scores each file's best 100-line
+  window (`window_weight`). Over 565 localization queries the gold file is
+  among the 30 code candidates on 0.929 instead of 0.894.
+- The document lane matches Snowball (English) stems and expands the query
+  once from its ten best documents (`doc_feedback_weight`). BEIR nDCG@10
+  rises from 0.778 to 0.802 on SciFact and from 0.363 to 0.395 on NFCorpus,
+  and NanoRTEB Retrieval at defaults from 60.5 to 61.9.
+- Code results are ordered without a rerank request, from the answers
+  verification already has and each file's Stage 1 rank (`code_rank_prior`).
+  In `--json`, `rank_probability` is now always `null` for code files.
+  Documents keep their listwise rerank.
+- SWE-bench Lite, means of draws: Recall@1 0.728 → 0.768 and MRR
+  0.808 → 0.815 for 148 requests per instance instead of 691, with
+  any-gold@10 down from 0.898 to 0.864 (see Removed).
+- `--candidates` reads its file most likely first: a file's position is its
+  Stage 1 rank, and a path listed twice is verified once.
+- **Breaking (library API):** `bm25::Bm25Index::build` and
+  `build_from_files` take a `bm25::Ranker` and `expansion::Variant`s, and
+  `top` takes a variant's index. `expansion::variants` returns `Variant`s.
+  `candidates::union_candidates` returns each file with its rank and takes
+  no grep hits. `rerank::rank_kept` and `jev::questions::listwise_rank` lose
+  their `any_doc` argument.
+
+### Removed
+
+- **Breaking:** the `git grep` union, with `--no-grep-union`, the
+  `git_grep_union` config key (a config file that still sets it is now
+  rejected), `candidates::spawn_git_grep` and `candidates::git_grep_hits`.
+  On a pasted bug report its comma-split pieces matched most of a
+  repository: over four times the requests on SWE-bench Lite, for one gold
+  file in 50 that the new Stage 1 ranking does not reach.
+
+### Added
+
+- Config keys `bm25_k3`, `title_boost`, `window_weight`,
+  `doc_feedback_weight` and `code_rank_prior`; `config::Config::ranker`,
+  `candidates::in_given_order`, `rerank::order_code` and
+  `verify::FileVerdict::file_score`.
+
 ## [0.2.2] - 2026-10-12
 
 ### Added

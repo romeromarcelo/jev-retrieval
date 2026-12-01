@@ -94,6 +94,13 @@ mean +7.3):
 | NanoWikiSQL | 95.5 | 99.3 | 99.8 |
 | **Mean** | **60.4** | **67.8** | **79.0** |
 
+These are the runs of jevr 0.2.2. Later Stage 1 changes (query weights,
+stems and query feedback, [docs/BENCHMARKS.md §14](../docs/BENCHMARKS.md))
+raise Retrieval at cap 30 to a mean of 61.9, from the 60.5 the bundle
+replays (see the end of this page), with 11 tasks up and 3 down, and leave
+Reranking byte-identical; the cap 100 run and the leaderboard ranks were
+not repeated.
+
 ## Reading the split
 
 The three runs isolate jevr's stages. With candidate discovery fixed

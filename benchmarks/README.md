@@ -56,14 +56,16 @@ uv run rteb.py retrieval rteb-retrieval.results.jsonl   # also: cap100, rerankin
 
 | System | SciFact | NFCorpus |
 |---|---|---|
-| **jevr, full pipeline** | **0.778** | 0.363 |
-| jevr, Stage 1 only (local BM25) | 0.671 | 0.310 |
+| **jevr, full pipeline** | **0.802** | 0.395 |
+| jevr, Stage 1 only (local BM25 with stems and query feedback) | 0.692 | 0.344 |
+| jevr 0.2.2, full pipeline (what the bundle replays) | 0.778 | 0.363 |
+| jevr 0.2.2, Stage 1 only (plain BM25) | 0.671 | 0.310 |
 | Published BM25 baseline | 0.665 | 0.325 |
 | Best verified zero-shot reranker | 0.777 | **0.399** |
 
-jevr edges out the best verified zero-shot reranker on SciFact and clearly
-beats the BM25 baseline on both datasets, but it does **not** close the gap to
-the best reranker on NFCorpus. And remember: a single benchmark is never
+jevr is past the best verified zero-shot reranker on SciFact and clearly
+beats the BM25 baseline on both datasets, but it does **not** quite close the
+gap to the best reranker on NFCorpus. And remember: a single benchmark is never
 enough — measure on workloads that resemble yours.
 
 ## Cost and caching
@@ -98,6 +100,12 @@ with their SHA-256 checksums.
 | `beir-replay.tar.gz` | 16,726 | 22.8 M | SciFact 0.778, NFCorpus 0.363 |
 | `swebench-replay.tar.gz` | 34,553 | 200.2 M | Recall@1 0.720, any-gold@10 0.900 |
 | `rteb-replay.tar.gz` | 357,205 | 583.6 M | means 60.5 / 67.8 / 79.0 ([RTEB.md](RTEB.md)) |
+
+The bundles hold the requests of jevr 0.2.2, so replay them with a build of
+the `v0.2.2` tag. Stage 1 has since changed which candidates it picks
+(docs/BENCHMARKS.md §14): a later build asks for 863 (SWE-bench), 3,097
+(SciFact) and 4,195 (NFCorpus) requests the bundles lack, and only
+`rteb.py --offline reranking` still passes `cmp`.
 
 Unpacked here (after BEIR's steps 1 and 2; the other scripts fetch their own
 data), a bundle reproduces its rankings without an API key or Jev access:
