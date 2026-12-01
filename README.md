@@ -29,8 +29,8 @@ repository state — point it at any codebase *or* plain-text document corpus
 Ask *"where is the websocket reconnect logic?"* or *"how do I configure
 retry backoff?"* and get back a ranked list of files and line ranges, each
 with a calibrated relevance probability — ready to open at the right spot.
-That recipe puts the right file first on **77%** of SWE-bench Lite bug
-reports (0.864 any-gold@10), beats published BM25 and cross-encoder
+That recipe puts the right file first on **78%** of SWE-bench Lite bug
+reports (0.900 any-gold@10), beats published BM25 and cross-encoder
 baselines on BEIR, and places **2nd of 90 models** on the HAKARI-Bench
 NanoRTEB reranking leaderboard — ahead of every dedicated cross-encoder on
 the board — at roughly 2 seconds and a few cents per cold query
@@ -69,18 +69,18 @@ muscle memory, without steering or instructions.
 
 | Benchmark | Metric | jevr | Anchors |
 |---|---|---|---|
-| SWE-bench Lite, file localization (50-sample, mean of 5 draws) | Recall@1 · any-gold@10 | **0.768** · **0.864** | any-gold@10: BM25@27K 0.513 · Agentless (GPT-4o) 0.697 |
+| SWE-bench Lite, file localization (50-sample, mean of 5 draws) | Recall@1 · any-gold@10 | **0.780** · **0.900** | any-gold@10: BM25@27K 0.513 · Agentless (GPT-4o) 0.697 |
 | Loc-Bench V1, Feature Request (30-sample) | any-gold@10 | 0.700 | multi-turn agent loops 0.675–0.834 (strict, full set) |
 | BEIR SciFact (300 queries) | nDCG@10 | **0.802** | BM25 0.665 · BM25+CE 0.688 · best zero-shot reranker 0.777 |
 | BEIR NFCorpus (323 queries) | nDCG@10 | 0.395 | BM25 0.325 · BM25+CE 0.350 · best zero-shot reranker **0.399** |
 | HAKARI-Bench NanoRTEB, Reranking (14 tasks, 2,390 queries) | nDCG@10 | **0.790** | **#2 of 90 leaderboard models** — #1 is an 8B embedder at 0.811 |
-| HAKARI-Bench NanoRTEB, Retrieval | nDCG@10 | 0.678 | #10 of 77 with `candidate_cap: 100` (0.604, #19 at defaults) · BM25 0.355 |
+| HAKARI-Bench NanoRTEB, Retrieval | nDCG@10 | 0.690 (`candidate_cap: 100`) · 0.619 (defaults) | v0.2.2 ranked #10 of 77 at cap 100 (0.678) and #19 at defaults (0.604) · BM25 0.355 |
 
-The Loc-Bench and NanoRTEB Retrieval rows were measured with v0.2.2 and not
-repeated after the Stage 1 changes of
-[docs/BENCHMARKS.md §14](docs/BENCHMARKS.md); those changes raise NanoRTEB
-Retrieval at defaults to 0.619, from 0.605 when the v0.2.2 bundle is
-replayed.
+The Loc-Bench row predates v0.3.0 and was not repeated.
+The NanoRTEB leaderboard ranks were computed with v0.2.2's scores and not
+recomputed for Retrieval, which v0.3.0 raised
+([docs/BENCHMARKS.md §14–§15](docs/BENCHMARKS.md)); its Reranking rankings
+are unchanged.
 
 On SciFact the pipeline is past the best published zero-shot reranker
 number we could verify — at ~2 s per query where those systems report
@@ -95,8 +95,8 @@ every system reranks the same fixed candidates, behind only an 8B embedding
 model and ahead of every dedicated cross-encoder (NanoHumanEval: gold
 solution ranked first on all 158 queries). Full-corpus retrieval is bounded
 by BM25 candidate recall on these vocabulary-divergent domains; a one-line
-`candidate_cap: 100` config overlay lifted **all 14 tasks** (mean +0.073)
-and is the measured recommendation for specialized corpora —
+`candidate_cap: 100` config overlay lifted **13 of the 14 tasks** (mean
++0.071) and is the measured recommendation for specialized corpora —
 [benchmarks/RTEB.md](benchmarks/RTEB.md) has the full story.
 
 That placement comes with an operating profile no other model on the board
@@ -114,9 +114,9 @@ requests whose bytes actually changed.
 A single benchmark is never enough: protocols, caveats, and rejected
 ablations are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md), and the
 SWE-bench, BEIR and NanoRTEB numbers are reproducible with the scripts and
-guides in [benchmarks/](benchmarks/). The published response bundles replay
-v0.2.2 offline: the NanoRTEB rows above, and that release's 0.900
-(SWE-bench any-gold@10), 0.778 (SciFact) and 0.363 (NFCorpus).
+guides in [benchmarks/](benchmarks/). The response bundles attached to the
+v0.3.0 release replay them offline, without an API key: one SWE-bench draw
+(Recall@1 0.780, any-gold@10 0.900) and the BEIR and NanoRTEB scores above.
 
 ## Installation
 
@@ -180,10 +180,11 @@ Prefer bare queries: supplying hand-tuned `-k` keyword variants measured
 ### Output
 
 Results are ordered by relevance. Code results print first, then document
-results — each lane keeps its own threshold, ordering, and `top-k` cap — and
-whenever documents
-print, one stderr line announces the split (e.g. `jevr: 7 code result(s) kept
-at score >= 0.90, then 3 document result(s) kept at score >= 0.60`).
+results — each lane keeps its own threshold, ordering, and `top-k` cap. A
+code file scoring ≥ 0.90 is a match, and code files down to 0.87 print with
+it; documents keep ≥ 0.60. Whenever documents print, one stderr line
+announces the split (e.g. `jevr: 7 code result(s) kept at score >= 0.87,
+then 3 document result(s) kept at score >= 0.60`).
 
 `--snippets` adds the best window's body with `N:`-prefixed line numbers,
 capped at `snippet_lines` (default 25) per file; a cut snippet ends with a
@@ -191,10 +192,10 @@ capped at `snippet_lines` (default 25) per file; a cut snippet ends with a
 full snippet. Paths print prefixed with the PATH argument exactly as you gave
 it, so they open directly from your working directory.
 
-When nothing clears the threshold (e.g. a bug report rather than a concept),
-the best few verdicts are still printed — flagged with a stderr notice and
-exit code 1 — so a calling agent can judge by score instead of getting
-silence.
+When no code file reaches 0.90, or no document 0.60 (e.g. a bug report
+rather than a concept), that lane's best few verdicts are still printed —
+flagged with a stderr notice, and with exit code 1 when neither lane has a
+match — so a calling agent can judge by score instead of getting silence.
 
 ### Flags
 
@@ -204,7 +205,7 @@ silence.
 | `-p, --path <PATH>` | Same as the positional PATH |
 | `-k, --keywords <CSV>` | Comma-keyword Stage-1 variant (repeatable, ≤4) |
 | `--candidates <FILE>` | Repo-relative paths, one per line, most likely first; skips Stage 1 |
-| `--threshold <F>` | Minimum relevance score to keep a file (defaults: 0.90 code, 0.60 docs; sets both) |
+| `--threshold <F>` | Minimum relevance score to keep a file (defaults: 0.90 for a code match, which keeps code files down to 0.87, and 0.60 for docs; sets all three) |
 | `--top-k <N>` | Maximum files printed per lane — code and documents separately (default 10) |
 | `--model <ID>` | Jev model (default pinned `jev-1.13.0`) |
 | `--config <FILE>` | Explicit YAML config file |

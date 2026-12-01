@@ -92,8 +92,10 @@ only.
   identical questions return independent draws (Δ 0.01–0.03), so averaging
   cuts threshold-adjacent flicker by √2 for ~60 input tokens. Per-request
   failures degrade to warnings; a file errors out only when every one of its
-  batches failed. Keep gate: ≥ `threshold` (code, 0.90) or ≥ `doc_threshold`
-  (documents, 0.60).
+  batches failed. Keep gate: documents at ≥ `doc_threshold` (0.60). A code
+  file at ≥ `threshold` (0.90) is a match and brings along the code files
+  down to `code_floor` (0.87); with no code file at `threshold` the lane
+  falls back to its best guesses (`verify::keep_gate`).
 
 ### Stage 3 — ordering (`rerank.rs`; one Jev request, for documents)
 
@@ -136,7 +138,8 @@ fields are rejected (`deny_unknown_fields`).
 
 ```yaml
 model: jev-1.13.0     # pinned — threshold calibration is version-specific
-threshold: 0.90       # keep code files with membership score ≥ this
+threshold: 0.90       # a code file with membership score ≥ this is a match
+code_floor: 0.87      # beside a match, keep code files down to this score
 doc_threshold: 0.60   # keep text documents with coverage score ≥ this
 code_rank_prior: 0.05 # code order = window + file answers − this × ln(1 + Stage-1 rank)
 doc_rank_weight: 1.0  # document order = score + this × rank_probability (0 = pure score)
@@ -160,7 +163,8 @@ Why these values (all measured, `src/config.rs` carries the full rationale):
 |---|---|
 | `model` | Pinned, not `jev-latest`: threshold calibration shifts between Jev versions and would silently invalidate the 0.90 gate. |
 | `threshold` | max-over-windows scoring inflates scores relative to a single whole-file judgment; the measured operating plateau is 0.85–0.92 with the optimum at 0.90. |
-| `doc_threshold` | The 0.90 code gate over-rejects prose: on BEIR SciFact/NFCorpus (623 queries) it left 45–65% of queries empty. Counting the empty-lane fallback, macro-F1 is flat from 0.35 to 0.65 and 0.60 sits within 0.02 of its peak (BENCHMARKS.md §13). 0.60 keeps "more likely relevant than not" semantics above the Noul 0.5 coin-flip floor. `--threshold` overrides both gates. |
+| `code_floor` | The right file often scores just under the gate beside a wrong one above it. Over five draws a floor of 0.87 raises any-gold@10 from 0.864 to 0.900 on SWE-bench Lite and from 0.851 to 0.874 on 265 held-out tasks without losing a task, and 20–27 % more files print. A plain 0.87 gate instead drops, from the queries nothing answers at 0.90, the guesses under 0.87 and the gold file among them: held-out any-gold@10 0.864, and 0.737 against 0.765 on the public issues (BENCHMARKS.md §15). A value above `threshold` is a plain gate. |
+| `doc_threshold` | The 0.90 code gate over-rejects prose: on BEIR SciFact/NFCorpus (623 queries) it left 45–65% of queries empty. Counting the empty-lane fallback, macro-F1 is flat from 0.35 to 0.65 and 0.60 sits within 0.02 of its peak (BENCHMARKS.md §13). 0.60 keeps "more likely relevant than not" semantics above the Noul 0.5 coin-flip floor. `--threshold` overrides all three gates. |
 | `code_rank_prior` | Neither the answers nor the Stage 1 rank alone orders code better than the listwise Choice did; the sum of the answers minus this prior does, without a request. 0.03 and 0.05 score alike and 0.08 lower (BENCHMARKS.md §14). |
 | `doc_rank_weight` | Fusing verify score with rank probability measured +0.007 SciFact / +0.002 NFCorpus nDCG@10, flat across w ∈ [0.5, 2.0]; 1.0 is the plateau center. |
 | `candidate_cap` | 20 code candidates keep Recall@1 but lose any-gold@10 and concept recall; 50 or 100 find gold on 0.6–1.9 % more queries for 1.7–3.3× the requests (BENCHMARKS.md §5, §14). Specialized document corpora gain from 100 (BENCHMARKS.md §8). |
@@ -224,6 +228,10 @@ them without re-running the benchmark evidence
   ablations — re-test before re-proposing any of them).
 - **Question phrasing and the document thresholds are measured** — changing
   any of it shifts cache keys and calibration.
+- **The code gate has a floor, not a lower value** (BENCHMARKS.md §15):
+  files from `code_floor` up print only beside a file at `threshold`, so a
+  query nothing answers at 0.90 keeps its flagged guesses. Lowering
+  `threshold` itself lost gold files on the held-out sets.
 - **Stage 1's ranking and the code order are measured, lane by lane**
   (BENCHMARKS.md §14): stems and feedback only for documents, the window
   term only for code, the request-free order only for code. A Stage 1
@@ -236,10 +244,11 @@ them without re-running the benchmark evidence
 - **The wire format is a contract**: extend the golden tests in
   `tests/wire.rs` with any shape change.
 - **SWE-bench Lite (50-sample) is the code gate** (`benchmarks/swebench.py`):
-  Recall@1 0.768 / any-gold@10 0.864 over five draws (BENCHMARKS.md §14);
-  the v0.2.2 bundle replays that release's 0.720 / 0.900. Score-affecting
-  changes need a same-day A/B there over several draws, since single draws
-  span Recall@1 0.74–0.80 (0.70–0.76 for 0.2.2, BENCHMARKS.md §12). Small
+  Recall@1 0.780 / any-gold@10 0.900 over five draws (BENCHMARKS.md §14,
+  §15); the v0.3.0 bundle replays 0.780 / 0.900 and the v0.2.2 bundle that
+  release's 0.720 / 0.900. Score-affecting changes need a same-day A/B
+  there over several draws, since single draws span Recall@1 0.76–0.80
+  (0.70–0.76 for 0.2.2, BENCHMARKS.md §12). Small
   hand-labeled benchmarks flip ±0.3 near the threshold — never accept or
   reject a change on one draw.
 

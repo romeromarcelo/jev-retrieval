@@ -58,7 +58,7 @@ uv run rteb.py retrieval rteb-retrieval.results.jsonl   # also: cap100, rerankin
 |---|---|---|
 | **jevr, full pipeline** | **0.802** | 0.395 |
 | jevr, Stage 1 only (local BM25 with stems and query feedback) | 0.692 | 0.344 |
-| jevr 0.2.2, full pipeline (what the bundle replays) | 0.778 | 0.363 |
+| jevr 0.2.2, full pipeline (what the v0.2.2 bundle replays) | 0.778 | 0.363 |
 | jevr 0.2.2, Stage 1 only (plain BM25) | 0.671 | 0.310 |
 | Published BM25 baseline | 0.665 | 0.325 |
 | Best verified zero-shot reranker | 0.777 | **0.399** |
@@ -92,26 +92,28 @@ instead of a replay.
 
 Each benchmark's responses are published as a replay bundle: its cache and
 results files, attached to the
-[v0.2.2 release](https://github.com/romeromarcelo/jev-retrieval/releases/tag/v0.2.2)
+[v0.3.0 release](https://github.com/romeromarcelo/jev-retrieval/releases/tag/v0.3.0)
 with their SHA-256 checksums.
 
 | Bundle | Responses | Billed input tokens | Replays |
 |---|---|---|---|
-| `beir-replay.tar.gz` | 16,726 | 22.8 M | SciFact 0.778, NFCorpus 0.363 |
-| `swebench-replay.tar.gz` | 34,553 | 200.2 M | Recall@1 0.720, any-gold@10 0.900 |
-| `rteb-replay.tar.gz` | 357,205 | 583.6 M | means 60.5 / 67.8 / 79.0 ([RTEB.md](RTEB.md)) |
+| `beir-replay.tar.gz` | 18,842 | 25.8 M | SciFact 0.802, NFCorpus 0.395 |
+| `swebench-replay.tar.gz` | 7,419 | 47.3 M | Recall@1 0.780, any-gold@10 0.900 |
+| `rteb-replay.tar.gz` | 350,188 | 574.6 M | means 61.9 / 69.0 / 79.0 ([RTEB.md](RTEB.md)) |
 
-The bundles hold the requests of jevr 0.2.2, so replay them with a build of
-the `v0.2.2` tag. Stage 1 has since changed which candidates it picks
-(docs/BENCHMARKS.md §14): a later build asks for 863 (SWE-bench), 3,097
-(SciFact) and 4,195 (NFCorpus) requests the bundles lack, and only
-`rteb.py --offline reranking` still passes `cmp`.
+A bundle holds the requests of one release, so replay these with a build of
+the `v0.3.0` tag: a build whose Stage 1 picks other candidates asks for
+requests they lack. The
+[v0.2.2 release](https://github.com/romeromarcelo/jev-retrieval/releases/tag/v0.2.2)
+keeps that release's bundles (SciFact 0.778, NFCorpus 0.363; Recall@1
+0.720, any-gold@10 0.900; means 60.5 / 67.8 / 79.0), for a build of its
+tag.
 
 Unpacked here (after BEIR's steps 1 and 2; the other scripts fetch their own
 data), a bundle reproduces its rankings without an API key or Jev access:
 
 ```sh
-base=https://github.com/romeromarcelo/jev-retrieval/releases/download/v0.2.2
+base=https://github.com/romeromarcelo/jev-retrieval/releases/download/v0.3.0
 curl -fL -O "$base/SHA256SUMS" -O "$base/beir-replay.tar.gz"
 shasum -a 256 -c --ignore-missing SHA256SUMS
 tar -xzf beir-replay.tar.gz
@@ -126,12 +128,11 @@ cmp rteb-reranking.results.jsonl rteb-reranking.replay.results.jsonl
 ```
 
 `cmp` is the check. `--offline` also prints how many requests were missing:
-0 for BEIR and SWE-bench, and 84 / 633 / 452 for the three RTEB modes. Those
+0 for BEIR and SWE-bench, and 70 / 583 / 437 for the three RTEB modes. Those
 are requests the live run never got an answer to, and so never cached: reranks
 over long legal and financial documents, which the API rejects as too large
-on every attempt, plus a few transient failures. jevr falls back the same way
-offline as it did live, so the replay still reproduces the published
-rankings. Any other count means this code, data or environment does not
+on every attempt. jevr falls back the same way offline as it did live, so
+the replay still reproduces the published rankings. Any other count means this code, data or environment does not
 produce the bundle's requests: `~/.config/jevr.yaml`, your global gitignore
 and any `.gitignore` above this checkout all decide which files jevr reads.
 
@@ -139,7 +140,7 @@ The replay proves that the code, requests and scores line up, not that the
 cached responses came from Jev. `--spotcheck` samples that: pick a seed after
 the bundle is published, and it re-sends that random sample of queries live
 (billed to your key: 20–32 requests per BEIR query, ~100 per RTEB reranking
-query, ~690 per SWE-bench instance) and compares every answer with the
+query, ~150 per SWE-bench instance) and compares every answer with the
 cached answer to the identical request:
 
 ```sh

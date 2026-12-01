@@ -59,10 +59,12 @@ This sample is the regression gate for score-affecting changes, run as a
 same-day A/B over several draws (§12). Caveats: one 50-instance sample, Python-only repos, plausibly
 in every model's training data.
 
-The table is the 0.2.2 pipeline, which the bundle replays. Stage 1 and the
-code-lane ordering have changed since (§14): over five draws the current
-pipeline averages Recall@1 0.768, any-gold@10 0.864 and MRR 0.815, with 148
-requests per instance instead of 691.
+The table is the 0.2.2 pipeline, which the v0.2.2 bundle replays. Stage 1
+and the code-lane ordering have changed since (§14), and the code gate has
+a floor (§15). The run the v0.3.0 bundle replays scores 0.780 / 0.900 /
+0.900 / 0.835, and over five draws the current pipeline averages Recall@1
+0.780, any-gold@10 0.900 and MRR 0.836, with 148 requests per instance
+instead of 691.
 
 ### Loc-Bench V1, Feature Request category (30-instance sample)
 
@@ -107,9 +109,10 @@ honestly, it does **not** reach the NFCorpus frontier (0.363 vs 0.399; see
 §5). Cold cost ≈31 billed requests/query at 1.8–2.2 s; the systems holding
 the anchor scores report 30–76 s/query.
 
-The table is the 0.2.2 pipeline, which the bundle replays. With stems and
-query feedback in the document lane's Stage 1 (§14), the full pipeline
-scores 0.802 on SciFact and 0.395 on NFCorpus.
+The table is the 0.2.2 pipeline, which the v0.2.2 bundle replays. With
+stems and query feedback in the document lane's Stage 1 (§14), the full
+pipeline scores 0.802 on SciFact and 0.395 on NFCorpus, which the v0.3.0
+bundle replays.
 
 The Stage-1-only column doubles as a tokenizer validation: a faithful
 replication of the tokenizer + Lucene BM25 lands on the published BM25
@@ -121,8 +124,9 @@ anchors (±0.015), confirming the code-oriented tokenizer does not hurt prose.
   whole-file average), which inflates scores relative to a single whole-file
   judgment. A sweep over captured verdicts on a 12-query hand-labeled internal
   benchmark: macro-F1 0.406 at 0.65, 0.587 at 0.85, **0.648 at 0.90**, 0.601
-  at 0.92 — a stable 0.85–0.92 plateau, not a knife edge. A sweep on the
-  current pipeline kept it (§14).
+  at 0.92 — a stable 0.85–0.92 plateau, not a knife edge. Sweeps on the
+  current pipeline kept it (§14) and put a floor of 0.87 under it: beside a
+  file at 0.90, code files down to 0.87 print too (§15).
 - **doc_threshold 0.60.** At the code gate 0.90, 194/300 SciFact and 144/323
   NFCorpus queries kept nothing. Counting kept sets alone, macro-F1 peaks at
   0.35–0.40 (SciFact 0.549, NFCorpus 0.177) and falls through 0.60 (0.492,
@@ -187,7 +191,8 @@ implemented. Re-test before re-proposing any of them.
   concept queries, and no variant won both (§12). §14 found an order that
   does, the sum of a file's two answers with a Stage 1 rank prior, and it
   replaced the code rerank.
-- **A lower code gate, padded kept lists, another candidate cap, partial
+- **A plain lower code gate** (§14, §15: a floor under the gate was adopted
+  instead), **padded kept lists, another candidate cap, partial
   verification of long files, request-free document orders, and stems or
   query feedback on code** (§14).
 - **Question rewording** (alternative wordings for the document and code
@@ -277,9 +282,11 @@ qrels, and scored that way jevr's means rise by 0.002–0.004.
 | Retrieval, defaults (`candidate_cap` 30) | 0.604 | 69.5 | #19 of 77 |
 | Retrieval, `candidate_cap: 100` overlay | 0.678 | 82.8 | #10 of 77 |
 
-The table is the 0.2.2 pipeline. §14's Stage 1 changes raise Retrieval at
-defaults to 0.619 (rank not recomputed) and leave Reranking byte-identical;
-the `candidate_cap: 100` run was not repeated.
+The table is the 0.2.2 pipeline. §14's Stage 1 changes raise Retrieval to
+0.619 at defaults and to 0.690 with the `candidate_cap: 100` overlay (§15;
+ranks not recomputed) and leave Reranking byte-identical. The findings
+below cite the 0.2.2 runs; with §14's candidates the deeper pool lifts 13 of
+the 14 tasks, by 0.071 on average.
 
 Three findings:
 
@@ -554,7 +561,9 @@ reads the old per-file entries.
 The §2 SWE-bench, §3 BEIR and §8 NanoRTEB numbers were re-derived from
 cached responses alone, and each benchmark's responses were packed into a
 bundle that anyone can replay offline (`benchmarks/README.md`, "Verify the
-published numbers offline"). The bundles are attached to the v0.2.2 release.
+published numbers offline"). The bundles are attached to the v0.2.2 release;
+the v0.3.0 release carries the same three for its own pipeline (end of this
+section).
 
 - **Extraction.** A clone of the author's cache, with every modification time
   set to 2000-01-01, was replayed with `--offline`; the touch-on-hit of §10
@@ -604,9 +613,29 @@ published numbers offline"). The bundles are attached to the v0.2.2 release.
   requests would move 16–58× more than the BEIR ones did.
 - **Limits.** The replay proves that code, requests and scoring line up; the
   spot-check samples whether the responses are Jev's, and only while
-  `jev-1.13.0` is served. The bundles replay the 0.2.2 pipeline: later
+  `jev-1.13.0` is served. The v0.2.2 bundles replay the 0.2.2 pipeline: later
   Stage 1 changes send requests they do not hold (§14), except in NanoRTEB's
   Reranking mode, which still replays byte for byte.
+- **The v0.3.0 bundles** replay the pipeline of §14 and §15, extracted the
+  same way on 2026-12-01 from the 0.2.2 bundles' answers and the answers
+  billed for §14 and §15. A request both pipelines send keeps its 0.2.2
+  answer.
+
+  | Bundle | Entries | Verifications | Reranks | Billed input tokens | Replays |
+  |---|---|---|---|---|---|
+  | BEIR | 18,842 | 18,234 | 608 | 25.8 M (41.4 k per query) | SciFact 0.802, NFCorpus 0.395 |
+  | SWE-bench Lite | 7,419 | 7,369 | 50 | 47.3 M (0.95 M per instance) | 0.780 / 0.900 / 0.900 / 0.835 |
+  | NanoRTEB, three modes | 350,188 | 344,108 | 6,080 | 574.6 M | means 61.9 / 69.0 / 79.0 |
+
+  BEIR and SWE-bench replay with 0 requests missing, and NanoRTEB with 70 /
+  583 / 437 in the retrieval / cap100 / reranking modes: every one a rerank
+  over long documents, sent again on 2026-12-01 and failed again (`HTTP 400
+  max_tokens_exceeded` on the one inspected, the rejection the 0.2.2 run
+  recorded). The Reranking mode's 15 requests
+  that had failed transiently on 2026-09-23 are answered now, and its
+  rankings are still byte-identical to the 0.2.2 run's. SWE-bench's 50
+  reranks are its document lane's; the code lane sends none. No spot-check
+  was run on these bundles.
 
 ## 12. SWE-bench draw noise and code-lane ordering
 
@@ -899,7 +928,8 @@ of the 50 instances. One instance is structural: django-12125's gold file
 ranks 244th in Stage 1 (322nd in 0.2.2's BM25), and only the grep floods
 reached it. The rest are
 gold files that score 0.89–0.90, on the gate's edge, in instances where
-another candidate clears it (see "End to end").
+another candidate clears it (see "End to end"). §15 puts a floor under the
+gate that prints them, and any-gold@10 is 0.900 again.
 
 ### Method
 
@@ -917,8 +947,7 @@ another candidate clears it (see "End to end").
       edits.
     - *Issue statements* (107): the same commits, with an issue report of
       57–147 words written from each commit's message and diff.
-  - The 12 concept queries of §4 and §12 (cross-market-arb at `163db00`).
-    Their original labels are lost; agents re-labelled the queries on
+  - The 12 concept queries of §4 and §12. Their original labels are lost; agents re-labelled the queries on
     2026-11-30 by reading the repository without jevr: 60 confident files
     ("strict") and 47 borderline ones ("lenient" counts both). Scores here
     are not comparable with §12's.
@@ -934,7 +963,8 @@ another candidate clears it (see "End to end").
   gates, fallbacks and orderings be compared on the same answers without a
   request. For the ordering comparison it also asked 0.2.2's code rerank
   beside the new order.
-- **The committed build reproduces the numbers.** Without the recording, it
+- **This section's build reproduces the numbers** (the release adds §15's
+  floor, which changes the code results it prints). Without the recording, it
   replays the full draws of all 3,340 queries with the results reported
   here and 0 requests missing, but for 70 NanoRTEB reranks: one per query
   on NanoAILACasedocs (50) and NanoFinQA (20), the long-document tasks whose
@@ -1054,7 +1084,7 @@ column is the bundle's replay (§11):
 Eleven tasks rise and three fall. The mean of tasks rises by 1.36 (95 %
 bootstrap interval 0.49 to 2.25) and the mean over queries by 1.62 ± 0.89;
 291 queries improve and 227 get worse. The leaderboard rank of §8 was not
-recomputed, and the `candidate_cap: 100` run was not repeated.
+recomputed; §15 repeats the `candidate_cap: 100` run.
 
 ### Code-lane ordering
 
@@ -1186,8 +1216,10 @@ Requests and bill per cold query, from the recorded token counts:
   the concept F1 in every draw on both labelings. The held-out sets do not
   confirm it: the first result is right on 2 fewer tasks, 2 more tasks have
   a gold file printed, and 16–24 % more files print. SWE-bench is the
-  sample most of this section was tuned on, so 0.90 stays; at 0.80 the
-  concept precision is 0.526.
+  sample most of this section was tuned on, so the gate stays at 0.90; at
+  0.80 the concept precision is 0.526. Four more held-out draws traced the
+  losses to the queries nothing answers at 0.90, and a floor under the gate
+  keeps the gains without them (§15).
 - **Padding short kept lists with below-gate guesses.** Printing at least
   three files raised pooled any-gold@10 from 0.857 to 0.889 (3.4 files
   printed instead of 2.5) and cut the concept strict precision from 0.652
@@ -1220,18 +1252,171 @@ Requests and bill per cold query, from the recorded token counts:
   all 565 localization tasks and on the three document benchmarks'
   ceilings, and the rank prior on the 315 end-to-end tasks. The
   leave-one-set-out reading above is the only held-out estimate.
-- **Single draws.** Only SWE-bench and the concept queries have several;
-  the held-out sets and the document benchmarks have one, and of the
-  localization sets only the commit subjects move by more than a single
-  draw's noise on their own.
+- **Single draws.** Only SWE-bench and the concept queries have several
+  here; the held-out sets (until §15) and the document benchmarks have one,
+  and of the localization sets only the commit subjects move by more than a
+  single draw's noise on their own.
 - **Labels.** The concept labels were made by agents, for 12 queries on
   one repository.
-- **Not re-measured.** Loc-Bench (§2), NanoRTEB at `candidate_cap: 100`
-  and the leaderboard ranks (§8).
+- **Not re-measured.** Loc-Bench (§2) and the leaderboard ranks (§8).
+  NanoRTEB at `candidate_cap: 100` was repeated later (§15).
 - **Replay.** The v0.2.2 bundles do not hold this pipeline's requests: 863
   (SWE-bench), 3,097 (SciFact), 4,195 (NFCorpus) and about 6,250 (NanoRTEB
-  Retrieval) are missing, and the held-out sets have no bundle. Their
-  answers are in the author's git-ignored `benchmarks/cache/lab/`; copied
-  into a benchmark's cache they replay this section's results with 0
-  requests missing (but for the 70 reranks above). No new bundle is
-  published.
+  Retrieval) are missing. The v0.3.0 bundles hold them (§11); the held-out
+  sets have no bundle.
+
+## 15. A floor under the code gate
+
+Measured 2026-12-01 for 159.0 M billed input tokens ($6.68, 23,916
+responses): four more draws of §14's three held-out sets, to settle the
+lower code gate that §14 measured on one held-out draw and set aside.
+
+Adopted: **`code_floor` 0.87.** A code file that reaches `threshold` (0.90)
+is a match, and the code files down to the floor print with it. When no
+code file reaches 0.90 nothing changes: up to three best guesses print,
+flagged, and the exit code is 1 unless a document matches. Requests,
+questions and the order of the printed files are untouched, and so is the
+document lane.
+
+Means of five draws, code results only. A plain gate lowers `threshold`
+itself; "files" is the number of code files printed per query:
+
+| Code gate | SWE-bench Recall@1 / any-gold@10 / MRR | Files | Held-out Recall@1 / any-gold@10 / MRR | Files | Concept strict P / R / F1 | Concept lenient F1 |
+|---|---|---|---|---|---|---|
+| 0.90 (§14) | 0.768 / 0.864 / 0.815 | 1.48 | 0.724 / 0.851 / 0.782 | 2.66 | 0.666 / 0.759 / 0.671 | 0.659 |
+| Plain gate 0.87 | 0.780 / 0.900 / 0.836 | 1.74 | 0.724 / 0.864 / 0.788 | 3.26 | 0.648 / 0.829 / 0.695 | 0.693 |
+| 0.90, floor 0.88 | 0.780 / 0.888 / 0.833 | 1.68 | 0.724 / 0.870 / 0.790 | 3.15 | 0.651 / 0.820 / 0.693 | 0.691 |
+| **0.90, floor 0.87 (adopted)** | **0.780 / 0.900 / 0.836** | 1.77 | 0.725 / **0.874** / 0.793 | 3.37 | 0.648 / 0.829 / **0.695** | **0.693** |
+| 0.90, floor 0.86 | 0.780 / 0.900 / 0.836 | 1.85 | 0.728 / 0.879 / 0.796 | 3.59 | 0.633 / 0.839 / 0.689 | 0.691 |
+| 0.90, floor 0.85 | 0.780 / 0.900 / 0.836 | 1.92 | 0.728 / 0.884 / 0.798 | 3.78 | 0.618 / 0.845 / 0.680 | 0.690 |
+
+By set, the 0.90 gate → a plain 0.87 gate / the adopted floor. The last
+two columns count the tasks that gain or lose a gold file in their top ten
+against the 0.90 gate, summed over the five draws:
+
+| Set | Tasks | Recall@1 | any-gold@10 | Plain 0.87 | Floor 0.87 |
+|---|---|---|---|---|---|
+| SWE-bench Lite | 50 | 0.768 → 0.780 / 0.780 | 0.864 → 0.900 / 0.900 | +9 / −0 | +9 / −0 |
+| Public issues | 51 | 0.635 → 0.612 / 0.620 | 0.765 → 0.737 / 0.780 | +4 / −11 | +4 / −0 |
+| Commit subjects | 107 | 0.594 → 0.606 / 0.606 | 0.770 → 0.793 / 0.796 | +14 / −2 | +14 / −0 |
+| Issue statements | 107 | 0.895 → 0.895 / 0.895 | 0.974 → 0.996 / 0.996 | +12 / −0 | +12 / −0 |
+| Held-out, pooled | 265 | 0.724 → 0.724 / 0.725 | 0.851 → 0.864 / 0.874 | +30 / −13 | +30 / −0 |
+
+- **Why a plain lower gate fails on the held-out sets.** No code file
+  reaches 0.90 on 10 % of the SWE-bench tasks and on 14–23 % of the
+  held-out ones, and those print three guesses. On 2 % and 4–9 % of the
+  tasks some of the guesses score 0.87 to 0.90. A plain 0.87 gate keeps
+  those and drops the other guesses, the gold file among them: 13
+  top-ten losses over the five draws, 11 of them on the public issues,
+  which have the most queries that nothing answers at 0.90.
+- **The floor keeps every file the gate keeps.** With a file at 0.90 it
+  keeps every file the 0.90 gate keeps and more, and without one the same
+  guesses (a property test in `src/verify.rs`). Only the `top_k` cap can
+  then drop a file: over the five draws of the 327 tasks, more than ten
+  code files clear the floor 80 times of 1,635, and 23 times a file the
+  0.90 gate printed falls off the end, never a gold file. In each draw 4 to 8 of the 265 held-out
+  tasks gain a gold file in their top ten and none loses one (exact sign
+  test p from 0.125 to 0.008); over all 315 localization tasks, 6 to 11
+  (p ≤ 0.031 in every draw). Held-out all-gold@10 rises from 0.519 to
+  0.566.
+- **Recall@1 does not move beyond noise.** The order (§14) does not know
+  the gate, so a file from the band can take first place from a right file
+  above it, or give it to one. Over the five draws the first result becomes
+  right 10 times and wrong 5 times: SWE-bench +3 / −0, commit subjects
+  +6 / −0, issue statements +1 / −1, public issues +0 / −4 (one task, in
+  four draws).
+- **0.87 is where SWE-bench recovers.** Its any-gold@10 is 0.900 in all
+  five draws, against 0.84–0.88 at the 0.90 gate and 0.88–0.90 with a floor
+  of 0.88, and a lower floor adds nothing there. On the held-out sets each
+  further 0.01 adds about 0.005 any-gold@10 and 0.2 files, and the concept
+  precision starts to fall. At 0.87 the concept F1 is higher than at the
+  0.90 gate in all five draws on both labelings (strict 0.668–0.712 against
+  0.653–0.702).
+- **The 0.90 anchor is not sensitive.** With the floor at 0.87, asking for
+  a file at 0.88, 0.89, 0.91 or 0.92 instead gives held-out any-gold@10
+  0.866, 0.871, 0.873 and 0.876 (0.874 at 0.90) and the same SWE-bench
+  scores. `threshold` keeps its value and its meaning: a match, and exit 0.
+- **What it costs.** A fifth to a quarter more code files print (1.48 →
+  1.77 on SWE-bench, 2.66 → 3.37 on the held-out sets), and on a query with
+  a match 19–27 % of the printed files come from the band. Concept strict
+  precision falls from 0.666 to 0.648 while recall rises from 0.759 to
+  0.829. No request is added.
+
+### Method
+
+- **Draws.** The full draw of §14 and four restricted draws per set. The
+  held-out draws re-verify the code files at ≥ 0.80 in the full draw, or
+  the five best: 289, 963 and 583 files, 5,979 requests and $1.67 per draw.
+  The SWE-bench and concept draws are §14's.
+- **Offline arms.** Every rule was replayed from the recorded answers of
+  each draw. The release build prints the replay's code results on 327 of
+  327 tasks of the full draw, and its document results equal the 0.90 gate
+  build's on all 315 localization tasks.
+- **Flags and config.** `--threshold` sets `threshold`, `code_floor` and
+  `doc_threshold` alike, so an explicit value stays a plain gate; so does a
+  configured `threshold` below the floor.
+
+### End to end
+
+The full draw, §14's build → this one, scored over every printed result as
+the harness does. The SWE-bench row is the run the v0.3.0 bundle replays
+(§11):
+
+| Set | Tasks | Recall@1 | any-gold@10 | all-gold@10 | MRR |
+|---|---|---|---|---|---|
+| SWE-bench Lite | 50 | 0.760 → 0.780 | 0.860 → 0.900 | 0.860 → 0.900 | 0.810 → 0.835 |
+| Public issues | 51 | 0.647 → 0.627 | 0.765 → 0.784 | 0.510 → 0.510 | 0.703 → 0.703 |
+| Commit subjects | 107 | 0.636 → 0.645 | 0.785 → 0.794 | 0.449 → 0.523 | 0.702 → 0.710 |
+| Issue statements | 107 | 0.897 → 0.888 | 0.981 → 1.000 | 0.570 → 0.664 | 0.936 → 0.941 |
+| Held-out, pooled | 265 | 0.743 → 0.740 | 0.860 → 0.875 | 0.509 → 0.577 | 0.797 → 0.802 |
+
+Against 0.2.2 over draws (§12), SWE-bench Lite now averages Recall@1 0.780
+(0.728), any-gold@10 0.900 (0.898) and MRR 0.836 (0.808), for 148 requests
+per instance instead of 691.
+
+### NanoRTEB at `candidate_cap: 100`, repeated
+
+§14 changed Stage 1 and left the `candidate_cap: 100` run of §8 unrepeated.
+Run again on 2026-12-01 with this build for 86.7 M billed input tokens
+($3.64, 40,117 responses), all 2,390 queries, nDCG@10 × 100:
+
+| Task | 0.2.2 | This pipeline |
+|---|---|---|
+| NanoAILACasedocs | 31.3 | 31.0 |
+| NanoAILAStatutes | 60.5 | 60.8 |
+| NanoApps | 16.3 | 14.5 |
+| NanoCUREv1 | 75.0 | 76.6 |
+| NanoChatDoctor | 51.4 | 55.1 |
+| NanoDS1000 | 90.6 | 88.9 |
+| NanoFinQA | 90.7 | 91.0 |
+| NanoFinanceBench | 84.3 | 88.3 |
+| NanoFreshStack | 47.3 | 47.1 |
+| NanoHC3Finance | 57.9 | 62.0 |
+| NanoHumanEval | 91.1 | 93.0 |
+| NanoLegalSummarization | 70.4 | 71.5 |
+| NanoMBPP | 82.3 | 86.0 |
+| NanoWikiSQL | 99.3 | 99.8 |
+| **Mean** | **67.8** | **69.0** |
+
+Ten tasks rise and four fall. The mean of tasks rises by 1.23 (95 %
+bootstrap interval 0.59 to 1.87); 212 queries improve and 199 get worse.
+Against this pipeline at defaults (61.9, §14) the deeper pool lifts 13 of
+the 14 tasks, by 7.1 on average (NanoDS1000 falls by 0.1); with 0.2.2 it
+lifted all 14, by 7.3. 583 reranks over long documents failed on both of
+two attempts and fell back to score order (633 requests failed in the 0.2.2
+run, §11). The leaderboard rank was not recomputed.
+
+### Limits
+
+- **The rule was shaped on these sets.** The floor's value is where
+  SWE-bench recovers, and the rule itself answers the losses a plain gate
+  showed on the held-out sets, which are therefore no longer untouched. That
+  it keeps every file the gate keeps is structural; that the `top_k` cap
+  dropped no gold file and that Recall@1 stays level are measured.
+- **Restricted draws depend on the full draw.** A file that drew below 0.80
+  there, and is not among its task's five best, is not verified again.
+- **Not tested with live agents.** §7's sessions never saw code results at
+  0.87–0.89 beside ones at 0.9x. Each line prints its score, and `--help`
+  states the rule.
+- **Labels.** The concept labels were made by agents, for 12 queries on one
+  repository.

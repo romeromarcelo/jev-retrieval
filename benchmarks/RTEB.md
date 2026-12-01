@@ -6,7 +6,8 @@ Results of running `jevr` on the **NanoRTEB** benchmark of
 run 2026-09-23 with the pinned `jev-1.13.0` model. Three runs are recorded:
 both leaderboard modes at defaults, plus a Retrieval re-run with
 `candidate_cap: 100` (evidence discussion in
-[docs/BENCHMARKS.md §8](../docs/BENCHMARKS.md)).
+[docs/BENCHMARKS.md §8](../docs/BENCHMARKS.md)). jevr 0.3.0 repeated all
+three on 2026-12-01; its scores follow the 0.2.2 ones below.
 
 NanoRTEB is the Nano-scale port of RTEB: 14 English retrieval tasks over
 specialized domains — legal (AILACasedocs, AILAStatutes, LegalSummarization),
@@ -94,12 +95,35 @@ mean +7.3):
 | NanoWikiSQL | 95.5 | 99.3 | 99.8 |
 | **Mean** | **60.4** | **67.8** | **79.0** |
 
-These are the runs of jevr 0.2.2. Later Stage 1 changes (query weights,
-stems and query feedback, [docs/BENCHMARKS.md §14](../docs/BENCHMARKS.md))
-raise Retrieval at cap 30 to a mean of 61.9, from the 60.5 the bundle
-replays (see the end of this page), with 11 tasks up and 3 down, and leave
-Reranking byte-identical; the cap 100 run and the leaderboard ranks were
-not repeated.
+These are the runs of jevr 0.2.2, which the leaderboard tables above rank.
+jevr 0.3.0 changed Stage 1 (query weights, stems and query feedback,
+[docs/BENCHMARKS.md §14](../docs/BENCHMARKS.md)) and ran all three again on
+2026-12-01:
+
+| Task | Retrieval (cap 30) | Retrieval (cap 100) | Reranking |
+|---|---|---|---|
+| NanoAILACasedocs | 29.7 | 31.0 | 31.5 |
+| NanoAILAStatutes | 36.1 | 60.8 | 60.8 |
+| NanoApps | 10.0 | 14.5 | 99.4 |
+| NanoCUREv1 | 69.3 | 76.6 | 80.8 |
+| NanoChatDoctor | 49.5 | 55.1 | 66.2 |
+| NanoDS1000 | 89.0 | 88.9 | 92.3 |
+| NanoFinQA | 88.4 | 91.0 | 91.0 |
+| NanoFinanceBench | 79.7 | 88.3 | 90.2 |
+| NanoFreshStack | 41.0 | 47.1 | 51.2 |
+| NanoHC3Finance | 52.5 | 62.0 | 72.7 |
+| NanoHumanEval | 79.1 | 93.0 | 100.0 |
+| NanoLegalSummarization | 68.5 | 71.5 | 75.4 |
+| NanoMBPP | 74.2 | 86.0 | 94.6 |
+| NanoWikiSQL | 99.3 | 99.8 | 99.8 |
+| **Mean** | **61.9** | **69.0** | **79.0** |
+
+Retrieval at cap 30 rises from the 60.5 the v0.2.2 bundle replays (see the
+end of this page) to 61.9, with 11 tasks up and 3 down, and at cap 100 from
+67.8 to 69.0, with 10 up and 4 down. The Reranking rankings are
+byte-identical to 0.2.2's: under `--candidates`, document requests and
+ordering are unchanged. The leaderboard ranks were not recomputed with the
+0.3.0 scores.
 
 ## Reading the split
 
@@ -123,7 +147,9 @@ pure BM25 recall. Note the contrast with BEIR, where candidate depth 100
 bought only +0.011–0.014 nDCG@10 and was rejected as a default
 ([docs/BENCHMARKS.md §5](../docs/BENCHMARKS.md)) — the payoff of a deeper
 pool is proportional to how badly BM25's top 30 misses, so it is a
-per-workload configuration choice, not a new default.
+per-workload configuration choice, not a new default. With 0.3.0's better
+candidates the deeper pool still lifts 13 of the 14 tasks, by 7.1 on
+average.
 
 All runs clear the BM25 baseline (35.5) by a wide margin.
 
@@ -191,9 +217,16 @@ because the rebuilt corpora were byte-identical. Move `cache/rteb/` aside for
 an independent draw. Single draw — expect per-task noise near decision
 boundaries.
 
-The bundle holds the three runs' 357,205 responses (583.6 M billed input
-tokens) and replays every score above but one: Retrieval NanoAILACasedocs
-replays at 28.8 instead of 27.1 (mean 60.5 instead of 60.4). 129 of the
+The v0.3.0 bundle holds the three 0.3.0 runs' 350,188 responses (574.6 M
+billed input tokens) and replays every 0.3.0 score above, with 70 / 583 /
+437 requests missing in the retrieval / cap100 / reranking modes: reranks
+over long legal and financial documents that the API rejects as too large,
+for which jevr falls back to score order.
+
+The v0.2.2 bundle holds that release's 357,205 responses (583.6 M billed
+input tokens) and replays every 0.2.2 score above but one: Retrieval
+NanoAILACasedocs replays at 28.8 instead of 27.1 (mean 60.5 instead of
+60.4). 129 of the
 responses that task uses were cached at 13:07 UTC, 14 minutes after its live
 pass (12:52–12:53). A failed request is not cached, so the live pass ran
 without them, and the bundle holds the answers a later run received.
